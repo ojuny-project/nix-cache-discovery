@@ -52,6 +52,7 @@ type Proxier struct {
 
 type cacheEntry struct {
 	body    []byte
+	source  string
 	expires time.Time
 }
 
@@ -106,7 +107,8 @@ func (proxier *Proxier) Narinfo(ctx context.Context, hashPart string, hops int) 
 }
 
 func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops int) ([]byte, bool, error) {
-	if body, ok := proxier.cached(hashPart); ok {
+	if body, source, ok := proxier.cached(hashPart); ok {
+		proxier.recordSource(hashPart, source)
 		return body, true, nil
 	}
 
@@ -147,7 +149,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 			body = signed
 		}
 
-		proxier.remember(hashPart, body)
+		proxier.remember(hashPart, body, peerSource(peer))
 		proxier.recordSource(hashPart, peerSource(peer))
 		return body, true, nil
 	}
@@ -190,7 +192,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 			body = signed
 		}
 
-		proxier.remember(hashPart, body)
+		proxier.remember(hashPart, body, fallbackSource(fallback))
 		proxier.recordSource(hashPart, fallbackSource(fallback))
 		return body, true, nil
 	}
@@ -604,7 +606,7 @@ func (proxier *Proxier) sign(body []byte) ([]byte, error) {
 	return []byte(strings.Join(kept, "\n") + "\n"), nil
 }
 
-func (proxier *Proxier) cached(hashPart string) ([]byte, bool) {
+func (proxier *Proxier) cached(hashPart string) ([]byte, string, bool) {
 	proxier.mu.Lock()
 	defer proxier.mu.Unlock()
 
@@ -612,17 +614,17 @@ func (proxier *Proxier) cached(hashPart string) ([]byte, bool) {
 
 	if !ok || time.Now().After(entry.expires) {
 		delete(proxier.cache, hashPart)
-		return nil, false
+		return nil, "", false
 	}
 
-	return entry.body, true
+	return entry.body, entry.source, true
 }
 
-func (proxier *Proxier) remember(hashPart string, body []byte) {
+func (proxier *Proxier) remember(hashPart string, body []byte, source string) {
 	proxier.mu.Lock()
 	defer proxier.mu.Unlock()
 
-	proxier.cache[hashPart] = cacheEntry{body: body, expires: time.Now().Add(proxier.PositiveTTL)}
+	proxier.cache[hashPart] = cacheEntry{body: body, source: source, expires: time.Now().Add(proxier.PositiveTTL)}
 }
 
 func (proxier *Proxier) recentlyMissed(hashPart string) bool {

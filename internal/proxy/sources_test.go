@@ -12,6 +12,24 @@ func testProxier() *Proxier {
 	return New(registry.New(), "/nix/store", "", "self", nil, nil, false, time.Second, 0, "http", slog.Default())
 }
 
+func TestCachedNarinfoKeepsTheSource(t *testing.T) {
+	proxier := testProxier()
+	hash := "0123456789abcdef0123456789abcdef"
+
+	proxier.remember(hash, []byte("body"), "https://cache.nixos.org")
+
+	body, source, ok := proxier.cached(hash)
+	if !ok || string(body) != "body" {
+		t.Fatalf("expected cached narinfo, got %q found=%v", body, ok)
+	}
+
+	proxier.recordSource(hash, source)
+
+	if got := proxier.Sources()[hash]; got != "https://cache.nixos.org" {
+		t.Fatalf("expected cached source, got %q", got)
+	}
+}
+
 func TestRecordSourceAndSources(t *testing.T) {
 	proxier := testProxier()
 	hash := "0123456789abcdef0123456789abcdef"
