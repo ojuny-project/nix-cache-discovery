@@ -68,8 +68,8 @@ func TestNarRequestRecordsTheSource(t *testing.T) {
 		t.Fatalf("expected a streamed nar, found=%v err=%v", found, err)
 	}
 
-	if got := proxier.Sources()[hash]; got != server.URL {
-		t.Fatalf("expected the nar source %q, got %q", server.URL, got)
+	if got := proxier.Sources()[hash]; got != "127.0.0.1" {
+		t.Fatalf("expected the nar source host, got %q", got)
 	}
 }
 
@@ -91,7 +91,7 @@ func TestPeerSourceUsesHostname(t *testing.T) {
 		Hostname: "buildbox",
 	}
 
-	if got := peerSource(peer); got != "http://buildbox:5055" {
+	if got := peerSource(peer); got != "buildbox" {
 		t.Fatalf("expected hostname source, got %q", got)
 	}
 }
@@ -99,13 +99,24 @@ func TestPeerSourceUsesHostname(t *testing.T) {
 func TestPeerSourceFallsBackToURL(t *testing.T) {
 	peer := registry.Peer{URL: "http://192.168.1.5:5055"}
 
-	if got := peerSource(peer); got != peer.URL {
-		t.Fatalf("expected peer URL, got %q", got)
+	if got := peerSource(peer); got != "192.168.1.5" {
+		t.Fatalf("expected peer host, got %q", got)
 	}
 }
 
-func TestFallbackSourceTrimsTrailingSlash(t *testing.T) {
-	if got := fallbackSource("https://cache.nixos.org/"); got != "https://cache.nixos.org" {
+func TestFallbackSourceKeepsTheFQDN(t *testing.T) {
+	if got := fallbackSource("https://cache.nixos.org/"); got != "cache.nixos.org" {
 		t.Fatalf("unexpected fallback source %q", got)
+	}
+}
+
+func TestRecordLocalMarksLocalhost(t *testing.T) {
+	proxier := testProxier()
+	hash := "0123456789abcdef0123456789abcdef"
+
+	proxier.RecordLocal(hash)
+
+	if got := proxier.Sources()[hash]; got != "localhost" {
+		t.Fatalf("expected localhost, got %q", got)
 	}
 }

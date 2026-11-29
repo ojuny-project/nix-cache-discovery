@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -56,22 +55,30 @@ func (proxier *Proxier) Sources() map[string]string {
 	return sources
 }
 
+func (proxier *Proxier) RecordLocal(hashPart string) {
+	proxier.recordSource(hashPart, "localhost")
+}
+
 func peerSource(peer registry.Peer) string {
+	if peer.Hostname != "" {
+		return peer.Hostname
+	}
+
 	parsed, err := url.Parse(peer.URL)
 
-	if err != nil || peer.Hostname == "" {
+	if err != nil || parsed.Hostname() == "" {
 		return peer.URL
 	}
 
-	if port := parsed.Port(); port != "" {
-		parsed.Host = net.JoinHostPort(peer.Hostname, port)
-	} else {
-		parsed.Host = peer.Hostname
-	}
-
-	return parsed.String()
+	return parsed.Hostname()
 }
 
 func fallbackSource(fallback string) string {
-	return strings.TrimSuffix(fallback, "/")
+	parsed, err := url.Parse(fallback)
+
+	if err != nil || parsed.Hostname() == "" {
+		return strings.TrimSuffix(fallback, "/")
+	}
+
+	return parsed.Hostname()
 }

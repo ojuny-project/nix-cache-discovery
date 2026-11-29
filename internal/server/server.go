@@ -87,6 +87,7 @@ func (server *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case err == nil:
+		server.options.Proxier.RecordLocal(hashPart)
 	case errors.Is(err, store.ErrNotFound):
 		if server.localOnly(r) {
 			http.Error(w, "No such path.\n", http.StatusNotFound)
@@ -129,7 +130,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(interior) == 32:
 		hashPart = interior
-	case len(interior) == 85 && interior[32] == '-':
+	case len(interior) > 32 && interior[32] == '-':
 		hashPart = interior[:32]
 	}
 
@@ -143,6 +144,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 
 		switch {
 		case err == nil:
+			server.options.Proxier.RecordLocal(hashPart)
 			server.streamLocal(w, hashPart)
 			return
 		case !errors.Is(err, store.ErrNotFound):
