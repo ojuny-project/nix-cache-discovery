@@ -62,7 +62,7 @@ func fetchReport(address string) (status.Report, error) {
 	response, err := http.Get(strings.TrimRight(address, "/") + status.Path)
 
 	if err != nil {
-		return report, fmt.Errorf("cannot reach the daemon: %w", err)
+		return report, fmt.Errorf("cannot reach the daemon at %s: %w", strings.TrimRight(address, "/"), err)
 	}
 
 	defer response.Body.Close()
