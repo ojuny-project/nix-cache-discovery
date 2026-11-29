@@ -12,6 +12,7 @@ import (
 	"github.com/den/nix-cache-discovery/internal/discovery"
 	"github.com/den/nix-cache-discovery/internal/proxy"
 	"github.com/den/nix-cache-discovery/internal/registry"
+	"github.com/den/nix-cache-discovery/internal/status"
 	"github.com/den/nix-cache-discovery/internal/store"
 )
 
@@ -44,10 +45,12 @@ func (server *Server) route(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 
 	switch {
-	case path == "/nix-cache-info":
+	case path == status.CacheInfoPath:
 		server.handleCacheInfo(w)
 	case path == discovery.InfoPath:
 		server.handleDiscoveryInfo(w)
+	case path == status.Path:
+		server.handleStatus(w, r)
 	case path == sourcesPath:
 		server.handleSources(w, r)
 	case strings.HasSuffix(path, ".narinfo"):

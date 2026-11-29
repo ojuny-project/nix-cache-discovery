@@ -12,6 +12,11 @@ buildGoModule {
 
   src = lib.cleanSource ./..;
 
+  subPackages = [
+    "."
+    "./cmd/ncd"
+  ];
+
   vendorHash = null;
 
   nativeBuildInputs = [ pkg-config ];

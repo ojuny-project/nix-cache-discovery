@@ -69,6 +69,47 @@ the daemon will disable nix's internal signature enforcement by default, allowin
 the trustedNetworks key allows you to set specific public IPs on which nix-cache-discovery will activate its discovery functionality, if your device is on a different network with this configuration option set, it will not contact any other device on the network or run scans. 
 
 
+## CLI
+
+The package also installs `ncd`, which reads the running daemon:
+
+```console
+$ ncd status
+daemon   http://127.0.0.1:5000
+id       6f1c0f8a3d4b2e19
+hostname x570
+port     5000
+store    /nix/store
+priority 30
+trusted  yes
+peers    2
+latency  1ms
+
+$ ncd peers
+HOSTNAME  ADDRESS       URL                       LAST SEEN  MISSES
+t14       192.168.1.7   http://192.168.1.7:5000   12s ago    0
+
+$ ncd details t14
+peer      t14
+url       http://192.168.1.7:5000
+address   192.168.1.7
+id        8b0d1c2f4a6e9013
+last seen 12s ago
+misses    0
+hostname  t14
+port      5000
+version   1
+store     /nix/store
+priority  30
+latency   4ms
+```
+
+`ncd details` describes the local daemon when no peer is named. The peer argument
+matches a discovered peer's hostname or IP address. Each subcommand accepts
+`-addr URL`; without it, `NCD_ADDR` is used, then `http://127.0.0.1:5000`. The
+status endpoint only answers loopback requests, so `ncd` runs on the host that
+runs the daemon. The NixOS module sets `NCD_ADDR` to the configured port.
+
 ## Limits
 
 The cache has no user authentication. Any host inside `allowedClients` can read

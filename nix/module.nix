@@ -391,6 +391,9 @@ in
       group = "nix-cache-discovery";
     };
 
+    environment.systemPackages = [ cfg.package ];
+    environment.variables.NCD_ADDR = "http://127.0.0.1:${toString cfg.port}";
+
     nix.settings.extra-allowed-users = [ "nix-cache-discovery" ];
     nix.settings.substituters =
       if cfg.exclusive then lib.mkForce [ localURL ] else lib.mkBefore [ localURL ];
