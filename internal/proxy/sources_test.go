@@ -1,7 +1,11 @@
 package proxy
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -40,6 +44,32 @@ func TestRecordSourceAndSources(t *testing.T) {
 
 	if sources[hash] != "https://cache.nixos.org" {
 		t.Fatalf("expected recorded source, got %q", sources[hash])
+	}
+}
+
+func TestNarRequestRecordsTheSource(t *testing.T) {
+	hash := "0123456789abcdef0123456789abcdef"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/nar/"+hash+".nar" {
+			http.NotFound(w, r)
+			return
+		}
+
+		fmt.Fprint(w, "nar")
+	}))
+	defer server.Close()
+
+	proxier := New(registry.New(), "/nix/store", "", "self", []string{server.URL}, nil, false, time.Second, 0, "http", slog.Default())
+	recorder := httptest.NewRecorder()
+
+	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+hash+".nar", 0)
+
+	if err != nil || !found {
+		t.Fatalf("expected a streamed nar, found=%v err=%v", found, err)
+	}
+
+	if got := proxier.Sources()[hash]; got != server.URL {
+		t.Fatalf("expected the nar source %q, got %q", server.URL, got)
 	}
 }
 

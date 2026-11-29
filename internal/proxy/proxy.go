@@ -224,28 +224,39 @@ func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path str
 }
 
 func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
-	sources := make([]string, 0, len(proxier.Fallbacks)+1)
+	type narSource struct {
+		url    string
+		record string
+	}
+
+	sources := make([]narSource, 0, len(proxier.Fallbacks)+1)
 	interior := strings.TrimSuffix(strings.TrimPrefix(path, "/nar/"), ".nar")
 
 	if len(interior) == 32 || (len(interior) == 85 && interior[32] == '-') {
 		for _, peer := range proxier.Registry.Snapshot() {
-			sources = append(sources, peer.URL)
+			sources = append(sources, narSource{peer.URL, peerSource(peer)})
 		}
 	}
 
-	sources = append(sources, proxier.Fallbacks...)
+	for _, fallback := range proxier.Fallbacks {
+		sources = append(sources, narSource{fallback, fallbackSource(fallback)})
+	}
 
 	var transientErr error
 
 	for _, source := range sources {
-		streamed, err := proxier.streamNar(ctx, w, source, path, hops)
+		streamed, err := proxier.streamNar(ctx, w, source.url, path, hops)
 
 		if streamed {
+			if hashPart := narHashPart(interior); hashPart != "" {
+				proxier.recordSource(hashPart, source.record)
+			}
+
 			return true, nil
 		}
 
 		if err != nil {
-			proxier.Logger.Debug("nar request failed", "source", source, "error", err)
+			proxier.Logger.Debug("nar request failed", "source", source.url, "error", err)
 
 			if isTransient(err) {
 				transientErr = err
@@ -254,6 +265,20 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 	}
 
 	return false, transientErr
+}
+
+// narHashPart returns the store path hash of a nar request. A client that
+// cached the narinfo only asks for the nar, so recording the source here keeps
+// the source map complete.
+func narHashPart(interior string) string {
+	switch {
+	case len(interior) == 32:
+		return interior
+	case len(interior) > 32 && interior[32] == '-':
+		return interior[:32]
+	default:
+		return ""
+	}
 }
 
 func (proxier *Proxier) streamNar(ctx context.Context, w http.ResponseWriter, source, path string, hops int) (bool, error) {
