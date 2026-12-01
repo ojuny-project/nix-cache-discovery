@@ -225,30 +225,31 @@ func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path str
 
 func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
 	type narSource struct {
-		url    string
-		record string
+		url            string
+		record         string
+		stripStoreHash bool
 	}
 
 	sources := make([]narSource, 0, len(proxier.Fallbacks)+1)
-	interior := strings.TrimSuffix(strings.TrimPrefix(path, "/nar/"), ".nar")
+	interior := strings.TrimPrefix(path, "/nar/")
 
-	if len(interior) == 32 || (len(interior) == 85 && interior[32] == '-') {
+	if NarHashPart(interior) != "" {
 		for _, peer := range proxier.Registry.Snapshot() {
-			sources = append(sources, narSource{peer.URL, peerSource(peer)})
+			sources = append(sources, narSource{url: peer.URL, record: peerSource(peer)})
 		}
 	}
 
 	for _, fallback := range proxier.Fallbacks {
-		sources = append(sources, narSource{fallback, fallbackSource(fallback)})
+		sources = append(sources, narSource{url: fallback, record: fallbackSource(fallback), stripStoreHash: true})
 	}
 
 	var transientErr error
 
 	for _, source := range sources {
-		streamed, err := proxier.streamNar(ctx, w, source.url, path, hops)
+		streamed, err := proxier.streamNar(ctx, w, source.url, upstreamNarPath(source.stripStoreHash, path), hops)
 
 		if streamed {
-			if hashPart := narHashPart(interior); hashPart != "" {
+			if hashPart := NarHashPart(interior); hashPart != "" {
 				proxier.recordSource(hashPart, source.record)
 			}
 
@@ -267,10 +268,31 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 	return false, transientErr
 }
 
-// narHashPart returns the store path hash of a nar request. A client that
+// upstreamNarPath drops the store path hash from a nar request before it is
+// forwarded to a fallback, which only knows the nar hash form.
+func upstreamNarPath(stripStoreHash bool, path string) string {
+	if !stripStoreHash {
+		return path
+	}
+
+	interior := strings.TrimPrefix(path, "/nar/")
+
+	if len(interior) > 33 && interior[32] == '-' {
+		return "/nar/" + interior[33:]
+	}
+
+	return path
+}
+
+// NarHashPart returns the store path hash of a nar request. A client that
 // cached the narinfo only asks for the nar, so recording the source here keeps
 // the source map complete.
-func narHashPart(interior string) string {
+func NarHashPart(interior string) string {
+	interior = strings.TrimSuffix(interior, ".nar.zst")
+	interior = strings.TrimSuffix(interior, ".nar.xz")
+	interior = strings.TrimSuffix(interior, ".nar.bz2")
+	interior = strings.TrimSuffix(interior, ".nar")
+
 	switch {
 	case len(interior) == 32:
 		return interior
@@ -558,6 +580,7 @@ func parseNarinfo(body []byte) (narinfoFields, error) {
 
 func normalize(body []byte) []byte {
 	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
+	storeHash := narinfoStoreHash(lines)
 
 	for index, line := range lines {
 		if !strings.HasPrefix(line, "URL: ") {
@@ -570,7 +593,9 @@ func normalize(body []byte) []byte {
 			value = value[:question]
 		}
 
-		if !strings.Contains(value, "://") {
+		absolute := strings.Contains(value, "://")
+
+		if !absolute && storeHash == "" {
 			continue
 		}
 
@@ -578,10 +603,36 @@ func normalize(body []byte) []byte {
 			value = value[slash+1:]
 		}
 
+		if storeHash != "" {
+			value = storeHash + "-" + strings.TrimPrefix(value, storeHash+"-")
+		}
+
 		lines[index] = "URL: nar/" + value
 	}
 
 	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func narinfoStoreHash(lines []string) string {
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "StorePath: ") {
+			continue
+		}
+
+		base := strings.TrimPrefix(line, "StorePath: ")
+
+		if slash := strings.LastIndexByte(base, '/'); slash >= 0 {
+			base = base[slash+1:]
+		}
+
+		if len(base) > 32 && base[32] == '-' {
+			return base[:32]
+		}
+
+		return ""
+	}
+
+	return ""
 }
 
 func (proxier *Proxier) sign(body []byte) ([]byte, error) {

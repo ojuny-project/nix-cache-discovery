@@ -73,6 +73,37 @@ func TestNarRequestRecordsTheSource(t *testing.T) {
 	}
 }
 
+func TestNarRequestRecordsTheStoreHash(t *testing.T) {
+	storeHash := "0123456789abcdef0123456789abcdef"
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/nar/"+narHash+".nar.zst" {
+			http.NotFound(w, r)
+			return
+		}
+
+		fmt.Fprint(w, "nar")
+	}))
+	defer server.Close()
+
+	proxier := New(registry.New(), "/nix/store", "", "self", []string{server.URL}, nil, false, time.Second, 0, "http", slog.Default())
+	recorder := httptest.NewRecorder()
+
+	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+storeHash+"-"+narHash+".nar.zst", 0)
+
+	if err != nil || !found {
+		t.Fatalf("expected a streamed nar, found=%v err=%v", found, err)
+	}
+
+	if got := proxier.Sources()[storeHash]; got != "127.0.0.1" {
+		t.Fatalf("expected the store hash key, got %q", got)
+	}
+
+	if got := proxier.Sources()[narHash]; got != "" {
+		t.Fatalf("the nar hash must not be a key, got %q", got)
+	}
+}
+
 func TestSourcesDropsExpiredEntries(t *testing.T) {
 	proxier := testProxier()
 	proxier.PositiveTTL = -time.Second

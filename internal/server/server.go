@@ -124,15 +124,8 @@ func (server *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
-	interior := strings.TrimPrefix(strings.TrimSuffix(r.URL.Path, ".nar"), "/nar/")
-	hashPart := ""
-
-	switch {
-	case len(interior) == 32:
-		hashPart = interior
-	case len(interior) > 32 && interior[32] == '-':
-		hashPart = interior[:32]
-	}
+	interior := strings.TrimPrefix(r.URL.Path, "/nar/")
+	hashPart := proxy.NarHashPart(interior)
 
 	if hashPart != "" && !validHashPart(hashPart) {
 		http.Error(w, "Invalid path.\n", http.StatusBadRequest)

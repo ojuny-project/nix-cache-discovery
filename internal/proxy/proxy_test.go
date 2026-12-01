@@ -34,6 +34,34 @@ func TestNormalizeAddsTrailingNewline(t *testing.T) {
 	}
 }
 
+func TestNormalizePrefixesTheStoreHash(t *testing.T) {
+	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: nar/" + narHash + ".nar.zst\n")
+
+	output := string(normalize(input))
+
+	want := "URL: nar/" + storeHash + "-" + narHash + ".nar.zst\n"
+
+	if !strings.Contains(output, want) {
+		t.Fatalf("the store hash prefix is missing: %q", output)
+	}
+}
+
+func TestNormalizeRewritesAnAbsoluteURLWithTheStoreHash(t *testing.T) {
+	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: https://cache.nixos.org/nar/" + storeHash + "-" + narHash + ".nar.zst?token=1\n")
+
+	output := string(normalize(input))
+
+	want := "URL: nar/" + storeHash + "-" + narHash + ".nar.zst\n"
+
+	if !strings.Contains(output, want) {
+		t.Fatalf("the absolute URL was not normalized: %q", output)
+	}
+}
+
 func TestValidateAcceptsMatchingNarinfo(t *testing.T) {
 	body := []byte(
 		"StorePath: /nix/store/9l0j15jg8634hkb6d4c9y95mpxl0nhrd-jq-1.8.2-bin\n" +
