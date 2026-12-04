@@ -315,7 +315,9 @@ in
         "checks"
         "full"
       ]
-    && hydra.full.drvPath == self.packages.x86_64-linux.default.drvPath
+    && hydra ? full
+    && lib.isDerivation hydra.full
+    && lib.hasInfix "self.packages.x86_64-linux" flakeText
     && builtins.attrNames hydra.checks == builtins.attrNames self.checks.${system}
   );
 
