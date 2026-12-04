@@ -34,6 +34,7 @@ func TestCachedNarinfoKeepsTheSource(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.18.1
 func TestRecordSourceAndSources(t *testing.T) {
 	proxier := testProxier()
 	hash := "0123456789abcdef0123456789abcdef"
@@ -104,6 +105,8 @@ func TestNarRequestRecordsTheStoreHash(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.18.4
+// INVENTORY: proxy.18.5
 func TestSourcesDropsExpiredEntries(t *testing.T) {
 	proxier := testProxier()
 	proxier.PositiveTTL = -time.Second
@@ -116,6 +119,9 @@ func TestSourcesDropsExpiredEntries(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.19.1
+// INVENTORY: proxy.19.2
+// INVENTORY: proxy.19.6
 func TestPeerSourceUsesHostname(t *testing.T) {
 	peer := registry.Peer{
 		URL:      "http://192.168.1.5:5055",
@@ -127,6 +133,7 @@ func TestPeerSourceUsesHostname(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.19.4
 func TestPeerSourceFallsBackToURL(t *testing.T) {
 	peer := registry.Peer{URL: "http://192.168.1.5:5055"}
 

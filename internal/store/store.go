@@ -176,6 +176,10 @@ func Sign(secretKey, message string) (string, error) {
 	return C.GoString(signature), nil
 }
 
+func (stream *NarStream) Read(buffer []byte) (int, error) {
+	return stream.Reader.Read(buffer)
+}
+
 func (stream *NarStream) Wait() error {
 	return <-stream.done
 }

@@ -17,6 +17,7 @@ func testServer() *Server {
 	})
 }
 
+// INVENTORY: server.4.2
 func TestSourcesRejectsNonLoopbackClients(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, sourcesPath, nil)
 	request.RemoteAddr = "192.168.1.10:1234"

@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// INVENTORY: trust.1.5
 func TestIsTrusted(t *testing.T) {
 	networks := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
 
@@ -26,6 +27,8 @@ func TestIsTrusted(t *testing.T) {
 	}
 }
 
+// INVENTORY: trust.3.1
+// INVENTORY: trust.3.2
 func TestMonitorUsesPublicAddress(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("203.0.113.7\n"))
@@ -46,6 +49,8 @@ func TestMonitorUsesPublicAddress(t *testing.T) {
 	}
 }
 
+// INVENTORY: trust.4.1
+// INVENTORY: trust.4.5
 func TestMonitorKeepsStateWhenLookupFails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("198.51.100.7\n"))

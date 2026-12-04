@@ -1,10 +1,20 @@
 {
   description = "In-home Nix binary cache with LAN auto-discovery";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    bundlers = {
+      url = "github:NixOS/bundlers";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      bundlers,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -91,16 +101,44 @@
       nixosModules.default = import ./nix/module.nix;
       nixosModules.nix-cache-discovery = self.nixosModules.default;
 
-      checks = forEachSystem (pkgs: {
-        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        vm = import ./tests/two-node.nix { inherit pkgs; };
-        default = pkgs.runCommand "check-default" { } ''
-          echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.package} >/dev/null
-          echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.vm} >/dev/null
-          touch $out
-        '';
-      });
+      checks = forEachSystem (
+        pkgs:
+        {
+          package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          vm = import ./tests/two-node.nix { inherit pkgs; };
+          default = pkgs.runCommand "check-default" { } ''
+            echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.package} >/dev/null
+            echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.vm} >/dev/null
+            touch $out
+          '';
 
-      hydraJobs = self.checks;
+          hydra-jobs =
+            assert nixpkgs.lib.assertMsg (
+              builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
+            ) "hydraJobs must expose only x86_64-linux";
+            assert nixpkgs.lib.assertMsg (
+              self.hydraJobs.x86_64-linux ? full
+            ) "hydraJobs.x86_64-linux must include a full build";
+            pkgs.runCommand "check-hydra-jobs" { } "touch $out";
+        }
+        // (import ./tests/light-nix.nix {
+          inherit self pkgs;
+          system = pkgs.stdenv.hostPlatform.system;
+          lib = nixpkgs.lib;
+        })
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
+          import ./tests/heavy-nix.nix {
+            inherit self pkgs bundlers;
+            lib = nixpkgs.lib;
+          }
+        )
+      );
+
+      hydraJobs = {
+        x86_64-linux = {
+          full = self.packages.x86_64-linux.default;
+          checks = self.checks.x86_64-linux;
+        };
+      };
     };
 }

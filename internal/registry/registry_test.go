@@ -13,6 +13,8 @@ func peer(url string) Peer {
 	}
 }
 
+// INVENTORY: registry.1.4
+// INVENTORY: registry.1.5
 func TestMarkReportsNewPeers(t *testing.T) {
 	registry := New()
 
@@ -25,6 +27,12 @@ func TestMarkReportsNewPeers(t *testing.T) {
 	}
 }
 
+// INVENTORY: registry.1.1
+// INVENTORY: registry.1.7
+// INVENTORY: registry.2.1
+// INVENTORY: registry.2.2
+// INVENTORY: registry.2.3
+// INVENTORY: registry.4.2
 func TestEndScanRemovesPeersAfterFiveMisses(t *testing.T) {
 	registry := New()
 	url := "http://192.168.178.10:5055"
@@ -52,6 +60,8 @@ func TestEndScanRemovesPeersAfterFiveMisses(t *testing.T) {
 	}
 }
 
+// INVENTORY: registry.1.2
+// INVENTORY: registry.2.5
 func TestMarkResetsMisses(t *testing.T) {
 	registry := New()
 	url := "http://192.168.178.10:5055"

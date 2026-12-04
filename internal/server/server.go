@@ -29,6 +29,17 @@ type Options struct {
 	Logger     *slog.Logger
 }
 
+type narStream interface {
+	io.Reader
+	io.Closer
+	Wait() error
+}
+
+var (
+	dumpPath = func(hashPart string) (narStream, error) { return store.DumpPath(hashPart) }
+	dumpLog  = store.DumpLog
+)
+
 type Server struct {
 	options Options
 }
@@ -133,7 +144,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if hashPart != "" {
-		_, err := store.QueryPathFromHashPart(hashPart)
+		_, err := queryPathFromHashPart(hashPart)
 
 		switch {
 		case err == nil:
@@ -208,7 +219,7 @@ func validNarPath(path string) bool {
 }
 
 func (server *Server) streamLocal(w http.ResponseWriter, hashPart string) {
-	stream, err := store.DumpPath(hashPart)
+	stream, err := dumpPath(hashPart)
 
 	if err != nil {
 		server.options.Logger.Error("cannot open nar stream", "hash", hashPart, "error", err)
@@ -225,7 +236,7 @@ func (server *Server) streamLocal(w http.ResponseWriter, hashPart string) {
 	buffer := make([]byte, 64*1024)
 
 	for {
-		read, readErr := stream.Reader.Read(buffer)
+		read, readErr := stream.Read(buffer)
 
 		if read > 0 {
 			if _, writeErr := w.Write(buffer[:read]); writeErr != nil {
@@ -259,7 +270,7 @@ func (server *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := store.DumpLog(baseName)
+	data, err := dumpLog(baseName)
 
 	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "No such path.\n", http.StatusNotFound)

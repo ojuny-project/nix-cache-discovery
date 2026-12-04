@@ -34,8 +34,10 @@ func (server *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var hostnameOS = os.Hostname
+
 func (server *Server) hostname() string {
-	hostname, err := os.Hostname()
+	hostname, err := hostnameOS()
 
 	if err != nil {
 		return ""

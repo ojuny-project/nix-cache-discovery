@@ -8,6 +8,7 @@ import (
 	"testing"
 )
 
+// INVENTORY: proxy.11.3
 func TestNormalizeKeepsRelativeURL(t *testing.T) {
 	input := []byte("StorePath: /nix/store/abc\nURL: nar/abc.nar\nSig: key:sig\n")
 
@@ -18,6 +19,9 @@ func TestNormalizeKeepsRelativeURL(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.11.1
+// INVENTORY: proxy.11.2
+// INVENTORY: proxy.11.7
 func TestNormalizeRewritesAbsoluteURL(t *testing.T) {
 	input := []byte("StorePath: /nix/store/abc\nURL: https://cache.nixos.org/nar/abc.nar.zst?token=1\n")
 
@@ -62,6 +66,7 @@ func TestNormalizeRewritesAnAbsoluteURLWithTheStoreHash(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.8.1
 func TestValidateAcceptsMatchingNarinfo(t *testing.T) {
 	body := []byte(
 		"StorePath: /nix/store/9l0j15jg8634hkb6d4c9y95mpxl0nhrd-jq-1.8.2-bin\n" +
@@ -86,6 +91,8 @@ func TestValidateRejectsMismatchedHash(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.9.1
+// INVENTORY: proxy.9.4
 func TestVerifyNarinfoAcceptsTrustedSignature(t *testing.T) {
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 

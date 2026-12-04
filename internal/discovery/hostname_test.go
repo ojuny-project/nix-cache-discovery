@@ -15,6 +15,7 @@ import (
 	"github.com/den/nix-cache-discovery/internal/registry"
 )
 
+// INVENTORY: discovery.1.3
 func TestProbeReadsAdvertisedHostname(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != InfoPath {

@@ -8,14 +8,20 @@ import (
 	"github.com/den/nix-cache-discovery/internal/store"
 )
 
+var (
+	queryPathFromHashPart = store.QueryPathFromHashPart
+	queryPathInfo         = store.QueryPathInfo
+	signStore             = store.Sign
+)
+
 func (server *Server) localNarinfo(hashPart string) ([]byte, error) {
-	storePath, err := store.QueryPathFromHashPart(hashPart)
+	storePath, err := queryPathFromHashPart(hashPart)
 
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := store.QueryPathInfo(storePath)
+	info, err := queryPathInfo(storePath)
 
 	if err != nil {
 		return nil, err
@@ -55,7 +61,7 @@ func (server *Server) renderNarinfo(info store.PathInfo) ([]byte, error) {
 	}
 
 	if server.options.SecretKey != "" {
-		signature, err := store.Sign(server.options.SecretKey, fingerprint(info))
+		signature, err := signStore(server.options.SecretKey, fingerprint(info))
 
 		if err != nil {
 			return nil, err

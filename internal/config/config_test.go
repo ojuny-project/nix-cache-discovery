@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+// INVENTORY: config.1.4
+// INVENTORY: config.1.7
 func TestParsePrefixes(t *testing.T) {
 	prefixes, err := ParsePrefixes([]string{"192.168.1.7/24", "fd00::/64"})
 
@@ -22,6 +24,7 @@ func TestParsePrefixes(t *testing.T) {
 	}
 }
 
+// INVENTORY: config.4.4
 func TestValidateRejectsRangeOutsideAllowedClients(t *testing.T) {
 	cfg := Config{
 		Port:              5000,
@@ -39,6 +42,7 @@ func TestValidateRejectsRangeOutsideAllowedClients(t *testing.T) {
 	}
 }
 
+// INVENTORY: config.4.2
 func TestValidateAcceptsContainedRange(t *testing.T) {
 	cfg := Config{
 		Port:              5000,

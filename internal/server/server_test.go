@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// INVENTORY: server.5.1
 func TestValidHashPart(t *testing.T) {
 	cases := map[string]bool{
 		"9l0j15jg8634hkb6d4c9y95mpxl0nhrd": true,
@@ -19,6 +20,9 @@ func TestValidHashPart(t *testing.T) {
 	}
 }
 
+// INVENTORY: server.11.1
+// INVENTORY: server.11.3
+// INVENTORY: server.11.5
 func TestValidNarPath(t *testing.T) {
 	cases := map[string]bool{
 		"/nar/9l0j15jg8634hkb6d4c9y95mpxl0nhrd-1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf.nar": true,
@@ -39,6 +43,12 @@ func TestValidNarPath(t *testing.T) {
 	}
 }
 
+// INVENTORY: access.1.4
+// INVENTORY: access.2.1
+// INVENTORY: access.2.2
+// INVENTORY: access.2.4
+// INVENTORY: access.3.1
+// INVENTORY: access.3.3
 func TestAllowed(t *testing.T) {
 	server := &Server{options: Options{
 		Allowlist: []netip.Prefix{

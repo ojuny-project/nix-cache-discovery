@@ -25,6 +25,8 @@ const (
 	maxBody    = 1 << 20
 )
 
+var signString = store.Sign
+
 type Proxier struct {
 	Registry                 *registry.Registry
 	StoreDir                 string
@@ -671,7 +673,7 @@ func (proxier *Proxier) sign(body []byte) ([]byte, error) {
 
 	fingerprint := fmt.Sprintf("1;%s;%s;%d;%s", storePath, narHash, narSize, strings.Join(references, ","))
 
-	signature, err := store.Sign(proxier.SecretKey, fingerprint)
+	signature, err := signString(proxier.SecretKey, fingerprint)
 
 	if err != nil {
 		return nil, err

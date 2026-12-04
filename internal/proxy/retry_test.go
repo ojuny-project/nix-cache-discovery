@@ -33,6 +33,8 @@ func newTestProxier(t *testing.T, url string, retries int) *Proxier {
 	return New(peers, "/nix/store", "", "self", nil, nil, false, 2*time.Second, retries, "http", logger)
 }
 
+// INVENTORY: proxy.6.1
+// INVENTORY: proxy.6.4
 func TestNarinfoRetriesTransientFailures(t *testing.T) {
 	var attempts atomic.Int32
 
@@ -67,6 +69,7 @@ func TestNarinfoRetriesTransientFailures(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.3.4
 func TestNarinfoReportsTransientFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -90,6 +93,8 @@ func TestNarinfoReportsTransientFailure(t *testing.T) {
 	}
 }
 
+// INVENTORY: proxy.6.3
+// INVENTORY: proxy.7.1
 func TestNarinfoDoesNotRetryMissingPaths(t *testing.T) {
 	var attempts atomic.Int32
 

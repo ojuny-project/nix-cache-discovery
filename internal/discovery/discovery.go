@@ -39,6 +39,10 @@ type Prober struct {
 	wake   chan struct{}
 }
 
+func (prober *Prober) SetClient(client *http.Client) {
+	prober.client = client
+}
+
 func (prober *Prober) SetRanges(ranges []netip.Prefix) {
 	prober.mutex.Lock()
 	defer prober.mutex.Unlock()
@@ -315,8 +319,15 @@ func PrimaryPrefixes() []netip.Prefix {
 	return nil
 }
 
+var (
+	interfaces      = net.Interfaces
+	interfaceAddrs  = func(iface net.Interface) ([]net.Addr, error) { return iface.Addrs() }
+	dialUDP         = func(address string) (net.Conn, error) { return net.Dial("udp4", address) }
+	localPrefixList = localPrefixes
+)
+
 func primaryPrefix() (netip.Prefix, bool) {
-	connection, err := net.Dial("udp4", "1.1.1.1:80")
+	connection, err := dialUDP("1.1.1.1:80")
 
 	if err != nil {
 		return netip.Prefix{}, false
@@ -336,7 +347,7 @@ func primaryPrefix() (netip.Prefix, bool) {
 		return netip.Prefix{}, false
 	}
 
-	return prefixForAddress(localPrefixes(), local.Unmap())
+	return prefixForAddress(localPrefixList(), local.Unmap())
 }
 
 func prefixForAddress(prefixes []netip.Prefix, address netip.Addr) (netip.Prefix, bool) {
@@ -352,18 +363,18 @@ func prefixForAddress(prefixes []netip.Prefix, address netip.Addr) (netip.Prefix
 func localPrefixes() []netip.Prefix {
 	var prefixes []netip.Prefix
 
-	interfaces, err := net.Interfaces()
+	found, err := interfaces()
 
 	if err != nil {
 		return prefixes
 	}
 
-	for _, iface := range interfaces {
+	for _, iface := range found {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 
-		addresses, err := iface.Addrs()
+		addresses, err := interfaceAddrs(iface)
 
 		if err != nil {
 			continue

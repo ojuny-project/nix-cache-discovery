@@ -7,6 +7,13 @@ import (
 	"github.com/den/nix-cache-discovery/internal/registry"
 )
 
+// INVENTORY: discovery.3.1
+// INVENTORY: discovery.3.3
+// INVENTORY: discovery.3.4
+// INVENTORY: discovery.4.1
+// INVENTORY: discovery.4.2
+// INVENTORY: discovery.4.3
+// INVENTORY: discovery.4.4
 func TestBuildTargetsPrioritizesKnownPeersAndLocalSubnets(t *testing.T) {
 	ranges := []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}
 	locals := []netip.Prefix{netip.MustParsePrefix("192.168.178.0/24")}
@@ -38,6 +45,7 @@ func TestBuildTargetsPrioritizesKnownPeersAndLocalSubnets(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.3.2
 func TestBuildTargetsDeduplicatesOverlappingRanges(t *testing.T) {
 	ranges := []netip.Prefix{
 		netip.MustParsePrefix("192.168.178.0/24"),
@@ -83,6 +91,10 @@ func TestPrefixForAddress(t *testing.T) {
 	}
 }
 
+// INVENTORY: discovery.14.2
+// INVENTORY: discovery.14.3
+// INVENTORY: discovery.14.4
+// INVENTORY: discovery.14.5
 func TestIntersect(t *testing.T) {
 	wide := netip.MustParsePrefix("192.168.0.0/16")
 	narrow := netip.MustParsePrefix("192.168.178.0/24")
