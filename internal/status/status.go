@@ -17,12 +17,16 @@ type Self struct {
 }
 
 type Peer struct {
-	ID       string    `json:"id"`
-	URL      string    `json:"url"`
-	Address  string    `json:"address"`
-	Hostname string    `json:"hostname"`
-	LastSeen time.Time `json:"last_seen"`
-	Misses   int       `json:"misses"`
+	ID            string    `json:"id"`
+	URL           string    `json:"url"`
+	Address       string    `json:"address"`
+	Hostname      string    `json:"hostname"`
+	LastSeen      time.Time `json:"last_seen"`
+	Misses        int       `json:"misses"`
+	Score         float64   `json:"score"`
+	LatencyMS     int64     `json:"latency_ms"`
+	Failures      int       `json:"failures"`
+	CooldownUntil time.Time `json:"cooldown_until"`
 }
 
 type Report struct {

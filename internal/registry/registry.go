@@ -16,11 +16,21 @@ type Peer struct {
 	Hostname string
 	LastSeen time.Time
 	Misses   int
+
+	// Health and scheduling state. Discovery refreshes the identity fields but
+	// leaves these untouched.
+	Latency       time.Duration
+	Throughput    float64
+	SuccessRate   float64
+	Failures      int
+	CooldownUntil time.Time
+	Score         float64
 }
 
 type Registry struct {
-	mu    sync.RWMutex
-	peers map[string]Peer
+	mu      sync.RWMutex
+	peers   map[string]Peer
+	current map[string]float64
 }
 
 func New() *Registry {
@@ -43,7 +53,18 @@ func (registry *Registry) Mark(peer Peer) bool {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	_, existed := registry.peers[peer.URL]
+	existing, existed := registry.peers[peer.URL]
+
+	if existed {
+		peer.Latency = existing.Latency
+		peer.Throughput = existing.Throughput
+		peer.SuccessRate = existing.SuccessRate
+		peer.Failures = existing.Failures
+		peer.CooldownUntil = existing.CooldownUntil
+		peer.Score = existing.Score
+	} else {
+		peer = initialPeerHealth(peer)
+	}
 
 	peer.Misses = 0
 	peer.LastSeen = time.Now()
@@ -77,6 +98,7 @@ func (registry *Registry) Clear() {
 	defer registry.mu.Unlock()
 
 	registry.peers = make(map[string]Peer)
+	registry.current = make(map[string]float64)
 }
 
 func (registry *Registry) Snapshot() []Peer {

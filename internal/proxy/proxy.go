@@ -118,42 +118,88 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 		return nil, false, nil
 	}
 
-	var transientErr error
+	peers := proxier.Registry.Order(time.Now())
 
-	for _, peer := range proxier.Registry.Snapshot() {
-		body, err := proxier.fetchNarinfo(ctx, peer.URL, hashPart, hops)
+	var (
+		transientErr error
+		transient    bool
+	)
+
+	// Ask every healthy peer once, best score first, and stop at the first
+	// source that has the path.
+	for _, peer := range peers {
+		body, found, err := proxier.fetchPeerNarinfo(ctx, peer.URL, hashPart, hops)
+
+		if found {
+			body = normalize(body)
+
+			if err := validate(body, hashPart); err != nil {
+				proxier.Logger.Warn("discarding invalid peer narinfo", "peer", peer.URL, "error", err)
+				continue
+			}
+
+			if proxier.SecretKey != "" {
+				signed, err := proxier.sign(body)
+
+				if err != nil {
+					proxier.Logger.Warn("cannot re-sign peer narinfo", "peer", peer.URL, "error", err)
+					continue
+				}
+
+				body = signed
+			}
+
+			proxier.remember(hashPart, body, peerSource(peer))
+			proxier.recordSource(hashPart, peerSource(peer))
+			return body, true, nil
+		}
 
 		if err != nil {
 			proxier.Logger.Debug("peer narinfo miss", "peer", peer.URL, "hash", hashPart, "error", err)
 
 			if isTransient(err) {
 				transientErr = err
+				transient = true
+			}
+		}
+	}
+
+	// Retry only after every healthy peer was asked. With one source this
+	// keeps the old same-source retry behavior.
+	if transient {
+		for attempt := 0; attempt < proxier.Retries && len(peers) > 0; attempt++ {
+			peer := peers[attempt%len(peers)]
+
+			body, found, err := proxier.fetchPeerNarinfo(ctx, peer.URL, hashPart, hops)
+
+			if found {
+				body = normalize(body)
+
+				if err := validate(body, hashPart); err != nil {
+					proxier.Logger.Warn("discarding invalid peer narinfo", "peer", peer.URL, "error", err)
+					continue
+				}
+
+				if proxier.SecretKey != "" {
+					signed, err := proxier.sign(body)
+
+					if err != nil {
+						proxier.Logger.Warn("cannot re-sign peer narinfo", "peer", peer.URL, "error", err)
+						continue
+					}
+
+					body = signed
+				}
+
+				proxier.remember(hashPart, body, peerSource(peer))
+				proxier.recordSource(hashPart, peerSource(peer))
+				return body, true, nil
 			}
 
-			continue
-		}
-
-		body = normalize(body)
-
-		if err := validate(body, hashPart); err != nil {
-			proxier.Logger.Warn("discarding invalid peer narinfo", "peer", peer.URL, "error", err)
-			continue
-		}
-
-		if proxier.SecretKey != "" {
-			signed, err := proxier.sign(body)
-
-			if err != nil {
-				proxier.Logger.Warn("cannot re-sign peer narinfo", "peer", peer.URL, "error", err)
-				continue
+			if err != nil && isTransient(err) {
+				transientErr = err
 			}
-
-			body = signed
 		}
-
-		proxier.remember(hashPart, body, peerSource(peer))
-		proxier.recordSource(hashPart, peerSource(peer))
-		return body, true, nil
 	}
 
 	for _, fallback := range proxier.Fallbacks {
@@ -207,6 +253,34 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 	return nil, false, nil
 }
 
+// fetchPeerNarinfo asks one peer for a narinfo and records the health and
+// speed of the answer. A 404 means the peer does not have the path and is not
+// a failure.
+func (proxier *Proxier) fetchPeerNarinfo(ctx context.Context, source, hashPart string, hops int) ([]byte, bool, error) {
+	started := time.Now()
+	body, err := proxier.fetchNarinfoOnce(ctx, source, hashPart, hops)
+	latency := time.Since(started)
+
+	if err != nil {
+		if errors.Is(err, errNotFound) {
+			proxier.Registry.RecordSuccess(source, latency, 0, 0)
+			return nil, false, nil
+		}
+
+		if isTransient(err) {
+			proxier.Registry.RecordFailure(source)
+		} else {
+			proxier.Registry.RecordSuccess(source, latency, 0, 0)
+		}
+
+		return nil, false, err
+	}
+
+	proxier.Registry.RecordSuccess(source, latency, int64(len(body)), 0)
+
+	return body, true, nil
+}
+
 func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
 	deadline := time.Now().Add(proxier.WaitTimeout)
 
@@ -226,40 +300,78 @@ func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path str
 }
 
 func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
-	type narSource struct {
-		url            string
-		record         string
-		stripStoreHash bool
-	}
-
-	sources := make([]narSource, 0, len(proxier.Fallbacks)+1)
 	interior := strings.TrimPrefix(path, "/nar/")
+	hashPart := NarHashPart(interior)
 
-	if NarHashPart(interior) != "" {
-		for _, peer := range proxier.Registry.Snapshot() {
-			sources = append(sources, narSource{url: peer.URL, record: peerSource(peer)})
+	var (
+		transientErr error
+		transient    bool
+	)
+
+	peers := proxier.Registry.Order(time.Now())
+
+	if hashPart != "" {
+		// Ask every healthy peer once, best score first, and stop at the first
+		// source that has the nar.
+		for _, peer := range peers {
+			streamed, bytes, latency, elapsed, err := proxier.streamNarOnce(ctx, w, peer.URL, path, hops)
+
+			if streamed {
+				proxier.recordSource(hashPart, peerSource(peer))
+				proxier.Registry.RecordSuccess(peer.URL, latency, bytes, elapsed)
+				return true, nil
+			}
+
+			if err != nil {
+				proxier.Logger.Debug("nar request failed", "source", peer.URL, "error", err)
+
+				if isTransient(err) {
+					proxier.Registry.RecordFailure(peer.URL)
+					transientErr = err
+					transient = true
+
+					continue
+				}
+			}
+
+			proxier.Registry.RecordSuccess(peer.URL, latency, 0, 0)
+		}
+
+		// Retry only after every healthy peer was asked. With one source this
+		// keeps the old same-source retry behavior.
+		if transient {
+			for attempt := 0; attempt < proxier.Retries && len(peers) > 0; attempt++ {
+				peer := peers[attempt%len(peers)]
+
+				streamed, bytes, latency, elapsed, err := proxier.streamNarOnce(ctx, w, peer.URL, path, hops)
+
+				if streamed {
+					proxier.recordSource(hashPart, peerSource(peer))
+					proxier.Registry.RecordSuccess(peer.URL, latency, bytes, elapsed)
+					return true, nil
+				}
+
+				if err != nil && isTransient(err) {
+					proxier.Registry.RecordFailure(peer.URL)
+					transientErr = err
+				}
+			}
 		}
 	}
 
 	for _, fallback := range proxier.Fallbacks {
-		sources = append(sources, narSource{url: fallback, record: fallbackSource(fallback), stripStoreHash: true})
-	}
-
-	var transientErr error
-
-	for _, source := range sources {
-		streamed, err := proxier.streamNar(ctx, w, source.url, upstreamNarPath(source.stripStoreHash, path), hops)
+		streamed, err := proxier.streamNar(ctx, w, fallback, upstreamNarPath(true, path), hops)
 
 		if streamed {
-			if hashPart := NarHashPart(interior); hashPart != "" {
-				proxier.recordSource(hashPart, source.record)
+			if hashPart != "" {
+				proxier.recordSource(hashPart, fallbackSource(fallback))
 			}
 
 			return true, nil
 		}
 
 		if err != nil {
-			proxier.Logger.Debug("nar request failed", "source", source.url, "error", err)
+			proxier.Logger.Debug("nar request failed", "source", fallback, "error", err)
 
 			if isTransient(err) {
 				transientErr = err
@@ -303,6 +415,63 @@ func NarHashPart(interior string) string {
 	default:
 		return ""
 	}
+}
+
+type countingWriter struct {
+	writer io.Writer
+	bytes  int64
+}
+
+func (writer *countingWriter) Write(data []byte) (int, error) {
+	written, err := writer.writer.Write(data)
+	writer.bytes += int64(written)
+
+	return written, err
+}
+
+// streamNarOnce makes one attempt at streaming a nar from a single source. It
+// reports the bytes written, the time to the response headers and the total
+// time, so the peer score can use them.
+func (proxier *Proxier) streamNarOnce(ctx context.Context, w http.ResponseWriter, source, path string, hops int) (bool, int64, time.Duration, time.Duration, error) {
+	started := time.Now()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source+path, nil)
+
+	if err != nil {
+		return false, 0, 0, 0, err
+	}
+
+	request.Header.Set(PeerHeader, proxier.SelfID)
+	request.Header.Set(HopsHeader, strconv.Itoa(hops+1))
+
+	response, err := proxier.streamClient.Do(request)
+
+	if err != nil {
+		return false, 0, time.Since(started), 0, err
+	}
+
+	defer response.Body.Close()
+
+	latency := time.Since(started)
+
+	if response.StatusCode != http.StatusOK {
+		return false, 0, latency, 0, statusError{code: response.StatusCode}
+	}
+
+	if length := response.Header.Get("Content-Length"); length != "" {
+		w.Header().Set("Content-Length", length)
+	}
+
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+
+	counter := &countingWriter{writer: w}
+
+	if _, err := io.Copy(counter, response.Body); err != nil {
+		proxier.Logger.Warn("nar stream interrupted", "source", source, "error", err)
+	}
+
+	return true, counter.bytes, latency, time.Since(started), nil
 }
 
 func (proxier *Proxier) streamNar(ctx context.Context, w http.ResponseWriter, source, path string, hops int) (bool, error) {

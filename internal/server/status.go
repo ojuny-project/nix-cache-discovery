@@ -37,12 +37,16 @@ func (server *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if server.options.Peers != nil {
 		for _, peer := range server.options.Peers.Snapshot() {
 			report.Peers = append(report.Peers, status.Peer{
-				ID:       peer.ID,
-				URL:      peer.URL,
-				Address:  peer.Addr.String(),
-				Hostname: peer.Hostname,
-				LastSeen: peer.LastSeen,
-				Misses:   peer.Misses,
+				ID:            peer.ID,
+				URL:           peer.URL,
+				Address:       peer.Addr.String(),
+				Hostname:      peer.Hostname,
+				LastSeen:      peer.LastSeen,
+				Misses:        peer.Misses,
+				Score:         peer.Score,
+				LatencyMS:     peer.Latency.Milliseconds(),
+				Failures:      peer.Failures,
+				CooldownUntil: peer.CooldownUntil,
 			})
 		}
 	}

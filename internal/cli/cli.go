@@ -156,7 +156,7 @@ func runPeers(args []string, out io.Writer) error {
 	}
 
 	writer := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(writer, "HOSTNAME\tADDRESS\tURL\tLAST SEEN\tMISSES")
+	fmt.Fprintln(writer, "HOSTNAME\tADDRESS\tURL\tLAST SEEN\tMISSES\tSCORE\tLATENCY")
 
 	for _, peer := range report.Peers {
 		hostname := peer.Hostname
@@ -165,7 +165,17 @@ func runPeers(args []string, out io.Writer) error {
 			hostname = "-"
 		}
 
-		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%d\n", hostname, peer.Address, peer.URL, age(peer.LastSeen), peer.Misses)
+		fmt.Fprintf(
+			writer,
+			"%s\t%s\t%s\t%s\t%d\t%.2f\t%s\n",
+			hostname,
+			peer.Address,
+			peer.URL,
+			age(peer.LastSeen),
+			peer.Misses,
+			peer.Score,
+			time.Duration(peer.LatencyMS)*time.Millisecond,
+		)
 	}
 
 	return writer.Flush()
@@ -223,6 +233,13 @@ func runDetails(args []string, out io.Writer) error {
 	fmt.Fprintf(writer, "id\t%s\n", peer.ID)
 	fmt.Fprintf(writer, "last seen\t%s\n", age(peer.LastSeen))
 	fmt.Fprintf(writer, "misses\t%d\n", peer.Misses)
+	fmt.Fprintf(writer, "score\t%.2f\n", peer.Score)
+	fmt.Fprintf(writer, "latency\t%s\n", time.Duration(peer.LatencyMS)*time.Millisecond)
+	fmt.Fprintf(writer, "failures\t%d\n", peer.Failures)
+
+	if remaining := time.Until(peer.CooldownUntil); remaining > 0 {
+		fmt.Fprintf(writer, "cooldown\t%s\n", remaining.Round(time.Second))
+	}
 
 	probe, probeErr := fetchEndpoint(peer.URL)
 
