@@ -268,7 +268,7 @@ func TestStage5_narinfo_4_4(t *testing.T) {
 	signStore = func(string, string) (string, error) { return "", errors.New("cannot sign") }
 	stage5StubPathInfo(t, stage5FixtureInfo())
 	response := stage5Request(t, stage5Server(t, Options{SecretKey: "test-1:secret"}), "GET", "/"+stage5Hash+".narinfo")
-	if response.Code != 500 {
+	if response.Code != 503 {
 		t.Fatalf("status = %d", response.Code)
 	}
 }

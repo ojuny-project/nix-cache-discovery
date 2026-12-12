@@ -491,7 +491,7 @@ func TestStage5_server_6_3(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, errors.New("store failure") },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "Internal server error.") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Cache unavailable.") {
 		t.Fatalf("status = %d, body = %q", response.Code, response.Body.String())
 	}
 }
@@ -642,14 +642,16 @@ func stage5FailingServer(t *testing.T, status int) (*Server, *atomic.Int32) {
 		func(string) (string, error) { return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	return stage5Server(t, Options{Proxier: stage5NewProxier(t, []string{peer.URL}, nil)}), &hits
+	proxier := stage5NewProxier(t, []string{peer.URL}, nil)
+	proxier.WaitTimeout = 0
+	return stage5Server(t, Options{Proxier: proxier}), &hits
 }
 
 // INVENTORY: server.8.1
 func TestStage5_server_8_1(t *testing.T) {
 	server, _ := stage5FailingServer(t, http.StatusServiceUnavailable)
 	response := stage5Request(t, server, http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Code != http.StatusServiceUnavailable {
+	if response.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", response.Code)
 	}
 }
@@ -658,7 +660,7 @@ func TestStage5_server_8_1(t *testing.T) {
 func TestStage5_server_8_2(t *testing.T) {
 	server, _ := stage5FailingServer(t, http.StatusServiceUnavailable)
 	response := stage5Request(t, server, http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Header().Get("Retry-After") != "5" {
+	if response.Header().Get("Retry-After") != "" {
 		t.Fatalf("Retry-After = %q", response.Header().Get("Retry-After"))
 	}
 }
@@ -667,7 +669,7 @@ func TestStage5_server_8_2(t *testing.T) {
 func TestStage5_server_8_3(t *testing.T) {
 	server, _ := stage5FailingServer(t, http.StatusServiceUnavailable)
 	response := stage5Request(t, server, http.MethodGet, "/"+stage5Hash+".narinfo")
-	if !strings.Contains(response.Body.String(), "Cache temporarily unavailable.") || !strings.HasSuffix(response.Body.String(), "\n") {
+	if !strings.Contains(response.Body.String(), "No such path.") || !strings.HasSuffix(response.Body.String(), "\n") {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }
@@ -678,7 +680,7 @@ func TestStage5_server_8_4(t *testing.T) {
 	server, _ := stage5FailingServer(t, http.StatusServiceUnavailable)
 	server.options.Logger = logger
 	stage5Request(t, server, http.MethodGet, "/"+stage5Hash+".narinfo")
-	if !strings.Contains(buffer.String(), "cache temporarily unavailable") || !strings.Contains(buffer.String(), stage5Hash) {
+	if !strings.Contains(buffer.String(), "cache source unavailable") || !strings.Contains(buffer.String(), stage5Hash) {
 		t.Fatalf("log = %q", buffer.String())
 	}
 }
@@ -731,7 +733,7 @@ func TestStage5_server_9_1(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{StorePath: "/nix/store/short"}, nil },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "Internal server error.") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Cache unavailable.") {
 		t.Fatalf("status = %d, body = %q", response.Code, response.Body.String())
 	}
 }
@@ -743,7 +745,7 @@ func TestStage5_server_9_2(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{StorePath: "/nix/store/short"}, nil },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Code != http.StatusInternalServerError {
+	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", response.Code)
 	}
 }
@@ -757,7 +759,7 @@ func TestStage5_server_9_3(t *testing.T) {
 	stage5StubPathInfo(t, stage5FixtureInfo())
 	server := stage5Server(t, Options{SecretKey: "test-1:AAAA", Logger: logger})
 	response := stage5Request(t, server, http.MethodGet, "/"+stage5Hash+".narinfo")
-	if response.Code != http.StatusInternalServerError || !strings.Contains(buffer.String(), "cannot render narinfo") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(buffer.String(), "cannot render narinfo") {
 		t.Fatalf("status = %d, log = %q", response.Code, buffer.String())
 	}
 }
@@ -778,7 +780,7 @@ func TestStage5_server_9_5(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{StorePath: "/nix/store/short"}, nil },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/"+stage5Hash+".narinfo")
-	if !strings.Contains(response.Body.String(), "Internal server error.") || !strings.HasSuffix(response.Body.String(), "\n") {
+	if !strings.Contains(response.Body.String(), "Cache unavailable.") || !strings.HasSuffix(response.Body.String(), "\n") {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }

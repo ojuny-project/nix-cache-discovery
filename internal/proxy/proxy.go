@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
@@ -53,9 +54,17 @@ type Proxier struct {
 }
 
 type cacheEntry struct {
-	body    []byte
-	source  string
-	expires time.Time
+	body        []byte
+	source      string
+	origin      string
+	narPath     string
+	compression string
+	expires     time.Time
+}
+
+type upstreamNar struct {
+	path        string
+	compression string
 }
 
 func New(peers *registry.Registry, storeDir, secretKey, selfID string, fallbacks, trustedKeys []string, verifyFallbackSignatures bool, timeout time.Duration, retries int, scheme string, logger *slog.Logger) *Proxier {
@@ -109,9 +118,9 @@ func (proxier *Proxier) Narinfo(ctx context.Context, hashPart string, hops int) 
 }
 
 func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops int) ([]byte, bool, error) {
-	if body, source, ok := proxier.cached(hashPart); ok {
-		proxier.recordSource(hashPart, source)
-		return body, true, nil
+	if entry, ok := proxier.cached(hashPart); ok {
+		proxier.recordSource(hashPart, entry.source)
+		return entry.body, true, nil
 	}
 
 	if proxier.recentlyMissed(hashPart) {
@@ -131,7 +140,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 		body, found, err := proxier.fetchPeerNarinfo(ctx, peer.URL, hashPart, hops)
 
 		if found {
-			body = normalize(body)
+			body, nar := normalize(body)
 
 			if err := validate(body, hashPart); err != nil {
 				proxier.Logger.Warn("discarding invalid peer narinfo", "peer", peer.URL, "error", err)
@@ -149,7 +158,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 				body = signed
 			}
 
-			proxier.remember(hashPart, body, peerSource(peer))
+			proxier.remember(hashPart, body, peerSource(peer), peer.URL, nar)
 			proxier.recordSource(hashPart, peerSource(peer))
 			return body, true, nil
 		}
@@ -173,7 +182,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 			body, found, err := proxier.fetchPeerNarinfo(ctx, peer.URL, hashPart, hops)
 
 			if found {
-				body = normalize(body)
+				body, nar := normalize(body)
 
 				if err := validate(body, hashPart); err != nil {
 					proxier.Logger.Warn("discarding invalid peer narinfo", "peer", peer.URL, "error", err)
@@ -191,7 +200,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 					body = signed
 				}
 
-				proxier.remember(hashPart, body, peerSource(peer))
+				proxier.remember(hashPart, body, peerSource(peer), peer.URL, nar)
 				proxier.recordSource(hashPart, peerSource(peer))
 				return body, true, nil
 			}
@@ -215,7 +224,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 			continue
 		}
 
-		body = normalize(body)
+		body, nar := normalize(body)
 
 		if err := validate(body, hashPart); err != nil {
 			proxier.Logger.Warn("discarding invalid fallback narinfo", "fallback", fallback, "error", err)
@@ -240,7 +249,7 @@ func (proxier *Proxier) narinfoOnce(ctx context.Context, hashPart string, hops i
 			body = signed
 		}
 
-		proxier.remember(hashPart, body, fallbackSource(fallback))
+		proxier.remember(hashPart, body, fallbackSource(fallback), fallback, nar)
 		proxier.recordSource(hashPart, fallbackSource(fallback))
 		return body, true, nil
 	}
@@ -302,65 +311,57 @@ func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path str
 func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
 	interior := strings.TrimPrefix(path, "/nar/")
 	hashPart := NarHashPart(interior)
+	compression := compressionFromPath(path)
 
-	var (
-		transientErr error
-		transient    bool
-	)
+	// A compressed client path can only come from an older narinfo. Peers on
+	// older builds may answer it with an uncompressed local dump, so skip them
+	// and stream the exact bytes from a fallback instead.
+	if compression != "none" {
+		return proxier.narCompressed(ctx, w, path, hops)
+	}
+
+	var transientErr error
 
 	peers := proxier.Registry.Order(time.Now())
 
-	if hashPart != "" {
-		// Ask every healthy peer once, best score first, and stop at the first
-		// source that has the nar.
-		for _, peer := range peers {
-			streamed, bytes, latency, elapsed, err := proxier.streamNarOnce(ctx, w, peer.URL, path, hops)
+	// Peers that have the path serve it uncompressed, which is what the
+	// client's rewritten narinfo expects.
+	for _, peer := range peers {
+		streamed, bytes, latency, elapsed, err := proxier.streamNar(ctx, w, peer.URL, upstreamNar{path: path, compression: "none"}, hops)
 
-			if streamed {
+		if streamed {
+			if hashPart != "" {
 				proxier.recordSource(hashPart, peerSource(peer))
-				proxier.Registry.RecordSuccess(peer.URL, latency, bytes, elapsed)
-				return true, nil
 			}
 
-			if err != nil {
-				proxier.Logger.Debug("nar request failed", "source", peer.URL, "error", err)
-
-				if isTransient(err) {
-					proxier.Registry.RecordFailure(peer.URL)
-					transientErr = err
-					transient = true
-
-					continue
-				}
-			}
-
-			proxier.Registry.RecordSuccess(peer.URL, latency, 0, 0)
+			proxier.Registry.RecordSuccess(peer.URL, latency, bytes, elapsed)
+			return true, nil
 		}
 
-		// Retry only after every healthy peer was asked. With one source this
-		// keeps the old same-source retry behavior.
-		if transient {
-			for attempt := 0; attempt < proxier.Retries && len(peers) > 0; attempt++ {
-				peer := peers[attempt%len(peers)]
+		if err != nil {
+			proxier.Logger.Debug("nar request failed", "source", peer.URL, "error", err)
 
-				streamed, bytes, latency, elapsed, err := proxier.streamNarOnce(ctx, w, peer.URL, path, hops)
+			if isTransient(err) {
+				proxier.Registry.RecordFailure(peer.URL)
+				transientErr = err
 
-				if streamed {
-					proxier.recordSource(hashPart, peerSource(peer))
-					proxier.Registry.RecordSuccess(peer.URL, latency, bytes, elapsed)
-					return true, nil
-				}
-
-				if err != nil && isTransient(err) {
-					proxier.Registry.RecordFailure(peer.URL)
-					transientErr = err
-				}
+				continue
 			}
 		}
+
+		proxier.Registry.RecordSuccess(peer.URL, latency, 0, 0)
 	}
 
+	// Fallbacks are asked for the exact nar they advertise. NCD decompresses
+	// it, so the client always sees an uncompressed stream.
 	for _, fallback := range proxier.Fallbacks {
-		streamed, err := proxier.streamNar(ctx, w, fallback, upstreamNarPath(true, path), hops)
+		nar, ok := proxier.fallbackNar(ctx, fallback, hashPart, hops)
+
+		if !ok {
+			continue
+		}
+
+		streamed, _, _, _, err := proxier.streamNar(ctx, w, fallback, nar, hops)
 
 		if streamed {
 			if hashPart != "" {
@@ -380,6 +381,82 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 	}
 
 	return false, transientErr
+}
+
+// narCompressed serves a legacy compressed nar request. The bytes are passed
+// through unchanged so they match the client's original narinfo.
+func (proxier *Proxier) narCompressed(ctx context.Context, w http.ResponseWriter, path string, hops int) (bool, error) {
+	var transientErr error
+
+	for _, fallback := range proxier.Fallbacks {
+		streamed, _, _, _, err := proxier.streamNarRaw(ctx, w, fallback, upstreamNar{
+			path:        upstreamNarPath(true, path),
+			compression: compressionFromPath(path),
+		}, hops)
+
+		if streamed {
+			return true, nil
+		}
+
+		if err != nil {
+			proxier.Logger.Debug("nar request failed", "source", fallback, "error", err)
+
+			if isTransient(err) {
+				transientErr = err
+			}
+		}
+	}
+
+	return false, transientErr
+}
+
+// fallbackNar returns the nar path and compression a fallback advertises for a
+// path. It prefers the cached narinfo when that narinfo came from this
+// fallback, so the nar is fetched from the same source that described it.
+func (proxier *Proxier) fallbackNar(ctx context.Context, fallback, hashPart string, hops int) (upstreamNar, bool) {
+	if hashPart == "" {
+		return upstreamNar{}, false
+	}
+
+	if entry, ok := proxier.cached(hashPart); ok && entry.origin == fallback && entry.narPath != "" {
+		return upstreamNar{path: entry.narPath, compression: entry.compression}, true
+	}
+
+	body, err := proxier.fetchNarinfo(ctx, fallback, hashPart, hops)
+
+	if err != nil {
+		proxier.Logger.Debug("fallback narinfo miss", "fallback", fallback, "hash", hashPart, "error", err)
+		return upstreamNar{}, false
+	}
+
+	body, nar := normalize(body)
+
+	if err := validate(body, hashPart); err != nil {
+		proxier.Logger.Warn("discarding invalid fallback narinfo", "fallback", fallback, "error", err)
+		return upstreamNar{}, false
+	}
+
+	if proxier.VerifyFallbackSignatures {
+		if err := verifyNarinfo(body, proxier.StoreDir, proxier.TrustedKeys); err != nil {
+			proxier.Logger.Warn("fallback narinfo failed signature verification", "fallback", fallback, "error", err)
+			return upstreamNar{}, false
+		}
+	}
+
+	if proxier.SecretKey != "" {
+		signed, err := proxier.sign(body)
+
+		if err != nil {
+			return upstreamNar{}, false
+		}
+
+		body = signed
+	}
+
+	proxier.remember(hashPart, body, fallbackSource(fallback), fallback, nar)
+	proxier.recordSource(hashPart, fallbackSource(fallback))
+
+	return nar, true
 }
 
 // upstreamNarPath drops the store path hash from a nar request before it is
@@ -429,13 +506,14 @@ func (writer *countingWriter) Write(data []byte) (int, error) {
 	return written, err
 }
 
-// streamNarOnce makes one attempt at streaming a nar from a single source. It
-// reports the bytes written, the time to the response headers and the total
-// time, so the peer score can use them.
-func (proxier *Proxier) streamNarOnce(ctx context.Context, w http.ResponseWriter, source, path string, hops int) (bool, int64, time.Duration, time.Duration, error) {
+// streamNar streams one nar from one source as an uncompressed NAR. The
+// upstream stream is decompressed when needed and the first bytes are checked
+// before any response header is written, so a bad source can be replaced by
+// the next one.
+func (proxier *Proxier) streamNar(ctx context.Context, w http.ResponseWriter, source string, nar upstreamNar, hops int) (bool, int64, time.Duration, time.Duration, error) {
 	started := time.Now()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source+path, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, narURL(source, nar), nil)
 
 	if err != nil {
 		return false, 0, 0, 0, err
@@ -458,6 +536,78 @@ func (proxier *Proxier) streamNarOnce(ctx context.Context, w http.ResponseWriter
 		return false, 0, latency, 0, statusError{code: response.StatusCode}
 	}
 
+	decompression, err := openDecompressor(nar.compression, response.Body)
+
+	if err != nil {
+		return false, 0, latency, 0, err
+	}
+
+	defer decompression.Close()
+
+	buffered := bufio.NewReader(decompression.reader)
+	prefix, err := buffered.Peek(len(narMagic))
+
+	if err != nil {
+		return false, 0, latency, 0, fmt.Errorf("short nar: %w", err)
+	}
+
+	if string(prefix) != narMagic {
+		return false, 0, latency, 0, errors.New("nar does not start with the nix archive magic")
+	}
+
+	if nar.compression == "none" || nar.compression == "" {
+		if length := response.Header.Get("Content-Length"); length != "" {
+			w.Header().Set("Content-Length", length)
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+
+	counter := &countingWriter{writer: w}
+
+	if _, err := io.Copy(counter, buffered); err != nil {
+		proxier.Logger.Warn("nar stream interrupted", "source", source, "error", err)
+	}
+
+	return true, counter.bytes, latency, time.Since(started), nil
+}
+
+// streamNarRaw streams a legacy compressed nar unchanged. The bytes must keep
+// the compression the client's narinfo declared.
+func (proxier *Proxier) streamNarRaw(ctx context.Context, w http.ResponseWriter, source string, nar upstreamNar, hops int) (bool, int64, time.Duration, time.Duration, error) {
+	started := time.Now()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, narURL(source, nar), nil)
+
+	if err != nil {
+		return false, 0, 0, 0, err
+	}
+
+	request.Header.Set(PeerHeader, proxier.SelfID)
+	request.Header.Set(HopsHeader, strconv.Itoa(hops+1))
+
+	response, err := proxier.streamClient.Do(request)
+
+	if err != nil {
+		return false, 0, time.Since(started), 0, err
+	}
+
+	defer response.Body.Close()
+
+	latency := time.Since(started)
+
+	if response.StatusCode != http.StatusOK {
+		return false, 0, latency, 0, statusError{code: response.StatusCode}
+	}
+
+	buffered := bufio.NewReader(response.Body)
+	prefix, err := buffered.Peek(6)
+
+	if err != nil || !validCompressedMagic(nar.compression, prefix) {
+		return false, 0, latency, 0, errors.New("nar compression does not match the request")
+	}
+
 	if length := response.Header.Get("Content-Length"); length != "" {
 		w.Header().Set("Content-Length", length)
 	}
@@ -467,71 +617,32 @@ func (proxier *Proxier) streamNarOnce(ctx context.Context, w http.ResponseWriter
 
 	counter := &countingWriter{writer: w}
 
-	if _, err := io.Copy(counter, response.Body); err != nil {
+	if _, err := io.Copy(counter, buffered); err != nil {
 		proxier.Logger.Warn("nar stream interrupted", "source", source, "error", err)
 	}
 
 	return true, counter.bytes, latency, time.Since(started), nil
 }
 
-func (proxier *Proxier) streamNar(ctx context.Context, w http.ResponseWriter, source, path string, hops int) (bool, error) {
-	var lastErr error
-
-	for attempt := 0; attempt <= proxier.Retries; attempt++ {
-		if attempt > 0 {
-			if err := sleepContext(ctx, retryBackoff(attempt)); err != nil {
-				return false, err
-			}
-		}
-
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, source+path, nil)
-
-		if err != nil {
-			return false, err
-		}
-
-		request.Header.Set(PeerHeader, proxier.SelfID)
-		request.Header.Set(HopsHeader, strconv.Itoa(hops+1))
-
-		response, err := proxier.streamClient.Do(request)
-
-		if err != nil {
-			lastErr = err
-
-			if !isTransient(err) || ctx.Err() != nil {
-				return false, err
-			}
-
-			continue
-		}
-
-		if response.StatusCode != http.StatusOK {
-			response.Body.Close()
-			lastErr = statusError{code: response.StatusCode}
-
-			if !isTransient(lastErr) {
-				return false, lastErr
-			}
-
-			continue
-		}
-
-		if length := response.Header.Get("Content-Length"); length != "" {
-			w.Header().Set("Content-Length", length)
-		}
-
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusOK)
-
-		if _, err := io.Copy(w, response.Body); err != nil {
-			proxier.Logger.Warn("nar stream interrupted", "source", source, "error", err)
-		}
-
-		response.Body.Close()
-		return true, nil
+func narURL(source string, nar upstreamNar) string {
+	if strings.Contains(nar.path, "://") {
+		return nar.path
 	}
 
-	return false, lastErr
+	return strings.TrimSuffix(source, "/") + "/" + strings.TrimPrefix(nar.path, "/")
+}
+
+func validCompressedMagic(compression string, prefix []byte) bool {
+	switch compression {
+	case "zstd":
+		return len(prefix) >= 4 && prefix[0] == 0x28 && prefix[1] == 0xb5 && prefix[2] == 0x2f && prefix[3] == 0xfd
+	case "xz":
+		return len(prefix) >= 6 && prefix[0] == 0xfd && prefix[1] == 0x37 && prefix[2] == 0x7a && prefix[3] == 0x58 && prefix[4] == 0x5a && prefix[5] == 0x00
+	case "bzip2":
+		return len(prefix) >= 3 && prefix[0] == 'B' && prefix[1] == 'Z' && prefix[2] == 'h'
+	default:
+		return true
+	}
 }
 
 func (proxier *Proxier) fetchNarinfo(ctx context.Context, source, hashPart string, hops int) ([]byte, error) {
@@ -749,39 +860,75 @@ func parseNarinfo(body []byte) (narinfoFields, error) {
 	return fields, nil
 }
 
-func normalize(body []byte) []byte {
+// normalize rewrites a narinfo so every client sees an uncompressed nar, and
+// returns the nar path and compression the upstream source actually uses.
+func normalize(body []byte) ([]byte, upstreamNar) {
 	lines := strings.Split(strings.TrimSuffix(string(body), "\n"), "\n")
 	storeHash := narinfoStoreHash(lines)
+	narHash := narinfoNarHash(lines)
+	upstream := upstreamNar{}
 
-	for index, line := range lines {
-		if !strings.HasPrefix(line, "URL: ") {
-			continue
-		}
+	normalizedURL := ""
 
-		value := strings.TrimPrefix(line, "URL: ")
-
-		if question := strings.IndexByte(value, '?'); question >= 0 {
-			value = value[:question]
-		}
-
-		absolute := strings.Contains(value, "://")
-
-		if !absolute && storeHash == "" {
-			continue
-		}
-
-		if slash := strings.LastIndexByte(value, '/'); slash >= 0 {
-			value = value[slash+1:]
-		}
-
-		if storeHash != "" {
-			value = storeHash + "-" + strings.TrimPrefix(value, storeHash+"-")
-		}
-
-		lines[index] = "URL: nar/" + value
+	if storeHash != "" && narHash != "" {
+		normalizedURL = "nar/" + storeHash + "-" + narHash + ".nar"
 	}
 
-	return []byte(strings.Join(lines, "\n") + "\n")
+	result := make([]string, 0, len(lines))
+
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "URL: "):
+			value := strings.TrimPrefix(line, "URL: ")
+
+			if question := strings.IndexByte(value, '?'); question >= 0 {
+				value = value[:question]
+			}
+
+			upstream.path = value
+
+			if upstream.compression == "" {
+				upstream.compression = compressionFromPath(value)
+			}
+
+			if normalizedURL != "" {
+				result = append(result, "URL: "+normalizedURL)
+			} else {
+				result = append(result, line)
+			}
+		case strings.HasPrefix(line, "Compression: "):
+			upstream.compression = strings.TrimSpace(strings.TrimPrefix(line, "Compression: "))
+			result = append(result, "Compression: none")
+		case strings.HasPrefix(line, "FileHash: "):
+		case strings.HasPrefix(line, "FileSize: "):
+		default:
+			result = append(result, line)
+		}
+	}
+
+	if upstream.compression == "" {
+		upstream.compression = "none"
+	}
+
+	return []byte(strings.Join(result, "\n") + "\n"), upstream
+}
+
+func narinfoNarHash(lines []string) string {
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "NarHash: ") {
+			continue
+		}
+
+		value := strings.TrimSpace(strings.TrimPrefix(line, "NarHash: "))
+
+		if strings.HasPrefix(value, "sha256:") {
+			return strings.TrimPrefix(value, "sha256:")
+		}
+
+		return ""
+	}
+
+	return ""
 }
 
 func narinfoStoreHash(lines []string) string {
@@ -853,7 +1000,7 @@ func (proxier *Proxier) sign(body []byte) ([]byte, error) {
 	return []byte(strings.Join(kept, "\n") + "\n"), nil
 }
 
-func (proxier *Proxier) cached(hashPart string) ([]byte, string, bool) {
+func (proxier *Proxier) cached(hashPart string) (cacheEntry, bool) {
 	proxier.mu.Lock()
 	defer proxier.mu.Unlock()
 
@@ -861,17 +1008,24 @@ func (proxier *Proxier) cached(hashPart string) ([]byte, string, bool) {
 
 	if !ok || time.Now().After(entry.expires) {
 		delete(proxier.cache, hashPart)
-		return nil, "", false
+		return cacheEntry{}, false
 	}
 
-	return entry.body, entry.source, true
+	return entry, true
 }
 
-func (proxier *Proxier) remember(hashPart string, body []byte, source string) {
+func (proxier *Proxier) remember(hashPart string, body []byte, source, origin string, nar upstreamNar) {
 	proxier.mu.Lock()
 	defer proxier.mu.Unlock()
 
-	proxier.cache[hashPart] = cacheEntry{body: body, source: source, expires: time.Now().Add(proxier.PositiveTTL)}
+	proxier.cache[hashPart] = cacheEntry{
+		body:        body,
+		source:      source,
+		origin:      origin,
+		narPath:     nar.path,
+		compression: nar.compression,
+		expires:     time.Now().Add(proxier.PositiveTTL),
+	}
 }
 
 func (proxier *Proxier) recentlyMissed(hashPart string) bool {

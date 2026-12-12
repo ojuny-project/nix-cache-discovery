@@ -77,6 +77,7 @@ func TestNarinfoReportsTransientFailure(t *testing.T) {
 	defer server.Close()
 
 	proxier := newTestProxier(t, server.URL, 0)
+	proxier.WaitTimeout = 0
 
 	_, found, err := proxier.Narinfo(context.Background(), "9l0j15jg8634hkb6d4c9y95mpxl0nhrd", 0)
 

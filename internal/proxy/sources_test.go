@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,14 +21,14 @@ func TestCachedNarinfoKeepsTheSource(t *testing.T) {
 	proxier := testProxier()
 	hash := "0123456789abcdef0123456789abcdef"
 
-	proxier.remember(hash, []byte("body"), "https://cache.nixos.org")
+	proxier.remember(hash, []byte("body"), "https://cache.nixos.org", "https://cache.nixos.org", upstreamNar{})
 
-	body, source, ok := proxier.cached(hash)
-	if !ok || string(body) != "body" {
-		t.Fatalf("expected cached narinfo, got %q found=%v", body, ok)
+	entry, ok := proxier.cached(hash)
+	if !ok || string(entry.body) != "body" {
+		t.Fatalf("expected cached narinfo, got %q found=%v", entry.body, ok)
 	}
 
-	proxier.recordSource(hash, source)
+	proxier.recordSource(hash, entry.source)
 
 	if got := proxier.Sources()[hash]; got != "https://cache.nixos.org" {
 		t.Fatalf("expected cached source, got %q", got)
@@ -51,12 +52,14 @@ func TestRecordSourceAndSources(t *testing.T) {
 func TestNarRequestRecordsTheSource(t *testing.T) {
 	hash := "0123456789abcdef0123456789abcdef"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/nar/"+hash+".nar" {
-			http.NotFound(w, r)
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			hashPart := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".narinfo")
+			narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+			fmt.Fprintf(w, "StorePath: /nix/store/%s-hello\nNarHash: sha256:%s\nNarSize: 1\nURL: nar/%s.nar\n", hashPart, narHash, narHash)
 			return
 		}
 
-		fmt.Fprint(w, "nar")
+		fmt.Fprint(w, narMagic+"nar")
 	}))
 	defer server.Close()
 
@@ -78,19 +81,20 @@ func TestNarRequestRecordsTheStoreHash(t *testing.T) {
 	storeHash := "0123456789abcdef0123456789abcdef"
 	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/nar/"+narHash+".nar.zst" {
-			http.NotFound(w, r)
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			hashPart := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".narinfo")
+			fmt.Fprintf(w, "StorePath: /nix/store/%s-hello\nNarHash: sha256:%s\nNarSize: 1\nURL: nar/%s.nar\n", hashPart, narHash, narHash)
 			return
 		}
 
-		fmt.Fprint(w, "nar")
+		fmt.Fprint(w, narMagic+"nar")
 	}))
 	defer server.Close()
 
 	proxier := New(registry.New(), "/nix/store", "", "self", []string{server.URL}, nil, false, time.Second, 0, "http", slog.Default())
 	recorder := httptest.NewRecorder()
 
-	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+storeHash+"-"+narHash+".nar.zst", 0)
+	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+storeHash+"-"+narHash+".nar", 0)
 
 	if err != nil || !found {
 		t.Fatalf("expected a streamed nar, found=%v err=%v", found, err)

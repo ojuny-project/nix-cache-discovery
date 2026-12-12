@@ -64,6 +64,10 @@ To build only the daemon, run `nix build` and inspect
 
 By default, nix-cache-discovery is set up to make itself the *only* substituter cache on your system. this allows it to ensure local caches are always prioritized over public caches, and gives it more control over how to handle timeouts in the upstream substituter caches. It will always check the local store first, then local peers, then the fallback cache. 
 
+Every narinfo it serves is rewritten to `Compression: none`, and every nar is served uncompressed. When an upstream only has a compressed nar, the daemon decompresses it in the stream. A client therefore never sees a compression mismatch between a narinfo and a nar body.
+
+When every source is exhausted the daemon answers `404`, so Nix treats the path as unavailable and builds it instead of failing the whole substitution. `503` is reserved for a failed local store, where the cache itself cannot answer.
+
 the daemon will disable nix's internal signature enforcement by default, allowing the daemon to handle trust. signature enforcement can be re-enabled with require-sigs = true; which will then require each peer to sign its cache with a trusted key. this needs explicit setup per peer, but is significantly more secure and recommended for professional or business use (alongside using an internal nix-cache-ng server as your primary fallback substituter)
 
 the trustedNetworks key allows you to set specific public IPs on which nix-cache-discovery will activate its discovery functionality, if your device is on a different network with this configuration option set, it will not contact any other device on the network or run scans. 

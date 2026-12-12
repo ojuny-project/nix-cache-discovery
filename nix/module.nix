@@ -297,8 +297,9 @@ in
         default = 3;
         description = ''
           Number of extra attempts per upstream source when it times out or
-          answers with a server error. Clients receive a retryable error only
-          after all sources and attempts are exhausted.
+          answers with a server error. A client receives 404 only after all
+          sources and attempts are exhausted; 503 is reserved for a failed
+          local store.
         '';
       };
     };

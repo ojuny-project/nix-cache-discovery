@@ -77,7 +77,7 @@ func TestStage5_proxy_1_1(t *testing.T) {
 		}
 		io.WriteString(w, stage5Narinfo(stage5Hash))
 	})
-	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
+	proxier := stage5New(t, nil, []string{server.URL}, time.Second, 0)
 	proxier.WaitTimeout = 200 * time.Millisecond
 	proxier.PollInterval = 10 * time.Millisecond
 
@@ -126,6 +126,7 @@ func TestStage5_proxy_1_3(t *testing.T) {
 // INVENTORY: proxy.1.4
 func TestStage5_proxy_1_4(t *testing.T) {
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
@@ -241,10 +242,10 @@ func TestStage5_proxy_2_4(t *testing.T) {
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
 	proxier.Narinfo(context.Background(), stage5Hash, 0)
 	proxier.Narinfo(context.Background(), second, 0)
-	if _, _, ok := proxier.cached(stage5Hash); !ok {
+	if _, ok := proxier.cached(stage5Hash); !ok {
 		t.Fatal("first hash is not cached")
 	}
-	if _, _, ok := proxier.cached(second); !ok {
+	if _, ok := proxier.cached(second); !ok {
 		t.Fatal("second hash is not cached")
 	}
 }
@@ -253,8 +254,8 @@ func TestStage5_proxy_2_4(t *testing.T) {
 func TestStage5_proxy_2_5(t *testing.T) {
 	proxier := stage5New(t, nil, nil, time.Second, 0)
 	proxier.PositiveTTL = -time.Second
-	proxier.remember(stage5Hash, []byte("body"), "source")
-	if _, _, ok := proxier.cached(stage5Hash); ok {
+	proxier.remember(stage5Hash, []byte("body"), "source", "source", upstreamNar{})
+	if _, ok := proxier.cached(stage5Hash); ok {
 		t.Fatal("an expired entry was returned")
 	}
 	proxier.mu.Lock()
@@ -336,7 +337,7 @@ func TestStage5_proxy_3_5(t *testing.T) {
 		t.Fatal("a positive hit contacted the source")
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
-	proxier.remember(stage5Hash, []byte("cached"), "source")
+	proxier.remember(stage5Hash, []byte("cached"), "source", "source", upstreamNar{})
 	proxier.rememberMiss(stage5Hash)
 	body, found, err := proxier.Narinfo(context.Background(), stage5Hash, 0)
 	if err != nil || !found || string(body) != "cached" {
@@ -433,6 +434,7 @@ func TestStage5_proxy_4_5(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
+	proxier.WaitTimeout = 0
 	_, _, err := proxier.Narinfo(context.Background(), stage5Hash, 0)
 	var status statusError
 	if !errors.As(err, &status) || status.code != http.StatusInternalServerError {
@@ -943,25 +945,29 @@ func TestStage5_proxy_10_7(t *testing.T) {
 // INVENTORY: proxy.11.4
 func TestStage5_proxy_11_4(t *testing.T) {
 	input := []byte("StorePath: /nix/store/" + stage5Hash + "-hello\nURL: https://cache.example/abc.nar\nNarHash: sha256:x\n")
-	output := string(normalize(input))
-	if !strings.Contains(output, "StorePath: /nix/store/"+stage5Hash+"-hello\n") {
+	output, _ := normalize(input)
+	if !strings.Contains(string(output), "StorePath: /nix/store/"+stage5Hash+"-hello\n") {
 		t.Fatalf("StorePath changed: %q", output)
 	}
 }
 
 // INVENTORY: proxy.11.5
 func TestStage5_proxy_11_5(t *testing.T) {
-	output := string(normalize([]byte("StorePath: /nix/store/x\nURL: nar/abc.nar\n")))
-	if strings.HasSuffix(output, "\n\n") || !strings.HasSuffix(output, "\n") {
+	output, _ := normalize([]byte("StorePath: /nix/store/x\nURL: nar/abc.nar\n"))
+	if strings.HasSuffix(string(output), "\n\n") || !strings.HasSuffix(string(output), "\n") {
 		t.Fatalf("output = %q", output)
 	}
 }
 
 // INVENTORY: proxy.11.6
 func TestStage5_proxy_11_6(t *testing.T) {
-	output := string(normalize([]byte("StorePath: /nix/store/x\nURL: https://cache.example\n")))
-	if !strings.Contains(output, "URL: nar/cache.example\n") {
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	output, upstream := normalize([]byte("StorePath: /nix/store/" + stage5Hash + "-hello\nURL: https://cache.example/abc.nar\nNarHash: sha256:" + narHash + "\n"))
+	if !strings.Contains(string(output), "URL: nar/"+stage5Hash+"-"+narHash+".nar\n") {
 		t.Fatalf("output = %q", output)
+	}
+	if upstream.path != "https://cache.example/abc.nar" || upstream.compression != "none" {
+		t.Fatalf("upstream = %+v", upstream)
 	}
 }
 
@@ -969,6 +975,10 @@ func stage5NarServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 
 	return stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".nar") {
+			io.WriteString(w, narMagic+body)
+			return
+		}
 		io.WriteString(w, body)
 	})
 }
@@ -980,7 +990,7 @@ func TestStage5_proxy_12_1(t *testing.T) {
 	proxier := stage5New(t, []string{first.URL, second.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != "nar" {
+	if err != nil || !found || recorder.Body.String() != narMagic+"nar" {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -994,7 +1004,7 @@ func TestStage5_proxy_12_2(t *testing.T) {
 	proxier := stage5New(t, []string{first.URL, second.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != "from-second" {
+	if err != nil || !found || recorder.Body.String() != narMagic+"from-second" {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1004,11 +1014,17 @@ func TestStage5_proxy_12_3(t *testing.T) {
 	peer := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	})
-	fallback := stage5NarServer(t, "from-fallback")
+	fallback := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			io.WriteString(w, stage5Narinfo(stage5Hash)+"URL: nar/"+stage5Hash+".nar\n")
+			return
+		}
+		io.WriteString(w, narMagic+"from-fallback")
+	})
 	proxier := stage5New(t, []string{peer.URL}, []string{fallback.URL}, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != "from-fallback" {
+	if err != nil || !found || recorder.Body.String() != narMagic+"from-fallback" {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1039,7 +1055,7 @@ func TestStage5_proxy_12_5(t *testing.T) {
 
 // INVENTORY: proxy.12.6
 func TestStage5_proxy_12_6(t *testing.T) {
-	body := "0123456789"
+	body := narMagic + "0123456789"
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -1056,14 +1072,16 @@ func TestStage5_proxy_12_6(t *testing.T) {
 // INVENTORY: proxy.12.7
 func TestStage5_proxy_12_7(t *testing.T) {
 	var hits atomic.Int32
-	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
-		if hits.Add(1) == 1 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		io.WriteString(w, "nar")
+	failing := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	})
-	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
+	healthy := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		io.WriteString(w, narMagic+"nar")
+	})
+	proxier := stage5New(t, []string{failing.URL, healthy.URL}, nil, time.Second, 0)
+	proxier.Registry.RecordSuccess(healthy.URL, 10*time.Second, 0, 0)
 	proxier.WaitTimeout = 200 * time.Millisecond
 	proxier.PollInterval = 10 * time.Millisecond
 	recorder := httptest.NewRecorder()
@@ -1097,10 +1115,10 @@ func TestStage5_proxy_13_3(t *testing.T) {
 	peer := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		peerHits.Add(1)
 	})
-	fallback := stage5NarServer(t, "nar")
+	fallback := stage5NarServer(t, string([]byte{0x28, 0xb5, 0x2f, 0xfd})+"nar")
 	proxier := stage5New(t, []string{peer.URL}, []string{fallback.URL}, time.Second, 0)
 	recorder := httptest.NewRecorder()
-	if found, err := proxier.narOnce(context.Background(), recorder, "/nar/not-a-hash.nar", 0); !found || err != nil {
+	if found, err := proxier.narOnce(context.Background(), recorder, "/nar/not-a-hash.nar.zst", 0); !found || err != nil {
 		t.Fatalf("found = %v, err = %v", found, err)
 	}
 	if peerHits.Load() != 0 {
@@ -1120,7 +1138,7 @@ func TestStage5_proxy_13_5(t *testing.T) {
 	var path atomic.Value
 	peer := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		path.Store(r.URL.Path)
-		io.WriteString(w, "nar")
+		io.WriteString(w, narMagic+"nar")
 	})
 	proxier := stage5New(t, []string{peer.URL}, nil, time.Second, 0)
 	proxier.narOnce(context.Background(), httptest.NewRecorder(), "/nar/"+stage5Hash+".nar", 0)
@@ -1135,7 +1153,7 @@ func stage5NarHeaders(t *testing.T) (http.Header, int, string) {
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("X-Other", "hidden")
-		io.WriteString(w, "nar")
+		io.WriteString(w, narMagic+"nar")
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
@@ -1179,7 +1197,7 @@ func TestStage5_proxy_14_4(t *testing.T) {
 func TestStage5_proxy_14_5(t *testing.T) {
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		flusher := w.(http.Flusher)
-		io.WriteString(w, "nar")
+		io.WriteString(w, narMagic+"nar")
 		flusher.Flush()
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
@@ -1276,9 +1294,10 @@ func TestStage5_proxy_16_2(t *testing.T) {
 
 // INVENTORY: proxy.16.3
 func TestStage5_proxy_16_3(t *testing.T) {
+	body := narMagic + "nar"
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", "6")
-		io.WriteString(w, "nar")
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		io.WriteString(w, narMagic)
 		w.(http.Flusher).Flush()
 		time.Sleep(60 * time.Millisecond)
 		io.WriteString(w, "nar")
@@ -1286,7 +1305,7 @@ func TestStage5_proxy_16_3(t *testing.T) {
 	proxier := stage5New(t, []string{server.URL}, nil, 20*time.Millisecond, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != "narnar" {
+	if err != nil || !found || recorder.Body.String() != body {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1320,6 +1339,7 @@ func TestStage5_proxy_16_6(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, 20*time.Millisecond, 1)
+	proxier.WaitTimeout = 0
 	if _, _, err := proxier.Narinfo(context.Background(), stage5Hash, 0); err == nil {
 		t.Fatal("a source without headers did not fail")
 	}

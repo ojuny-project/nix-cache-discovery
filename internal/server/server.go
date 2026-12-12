@@ -113,10 +113,7 @@ func (server *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 		body, found, proxyErr = server.options.Proxier.Narinfo(r.Context(), hashPart, hopsFrom(r))
 
 		if proxyErr != nil {
-			server.options.Logger.Warn("cache temporarily unavailable", "hash", hashPart, "error", proxyErr)
-			w.Header().Set("Retry-After", "5")
-			http.Error(w, "Cache temporarily unavailable.\n", http.StatusServiceUnavailable)
-			return
+			server.options.Logger.Warn("cache source unavailable", "hash", hashPart, "error", proxyErr)
 		}
 
 		if !found {
@@ -125,7 +122,7 @@ func (server *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		server.options.Logger.Error("cannot render narinfo", "hash", hashPart, "error", err)
-		http.Error(w, "Internal server error.\n", http.StatusInternalServerError)
+		http.Error(w, "Cache unavailable.\n", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -153,7 +150,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 			return
 		case !errors.Is(err, store.ErrNotFound):
 			server.options.Logger.Error("cannot query store path", "hash", hashPart, "error", err)
-			http.Error(w, "Internal server error.\n", http.StatusInternalServerError)
+			http.Error(w, "Cache unavailable.\n", http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -176,10 +173,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		server.options.Logger.Warn("nar temporarily unavailable", "path", r.URL.Path, "error", err)
-		w.Header().Set("Retry-After", "5")
-		http.Error(w, "Cache temporarily unavailable.\n", http.StatusServiceUnavailable)
-		return
+		server.options.Logger.Warn("cache source unavailable", "path", r.URL.Path, "error", err)
 	}
 
 	http.Error(w, "No such path.\n", http.StatusNotFound)
@@ -231,7 +225,7 @@ func (server *Server) streamLocal(w http.ResponseWriter, hashPart string) {
 
 	if err != nil {
 		server.options.Logger.Error("cannot open nar stream", "hash", hashPart, "error", err)
-		http.Error(w, "Internal server error.\n", http.StatusInternalServerError)
+		http.Error(w, "Cache unavailable.\n", http.StatusServiceUnavailable)
 		return
 	}
 

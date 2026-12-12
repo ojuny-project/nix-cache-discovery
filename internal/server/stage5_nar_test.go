@@ -13,6 +13,8 @@ import (
 	"github.com/den/nix-cache-discovery/internal/store"
 )
 
+const narMagic = "nix-archive-1"
+
 type stage5Stream struct {
 	reader  *bytes.Reader
 	waitErr error
@@ -116,11 +118,11 @@ func TestStage5_server_10_3(t *testing.T) {
 		func(string) (string, error) { localHits.Add(1); return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "proxied") })
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"proxied") })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	response := stage5Request(t, server, http.MethodGet, "/nar/short.nar")
-	if response.Body.String() != "proxied" || localHits.Load() != 0 {
-		t.Fatalf("body = %q, local hits = %d", response.Body.String(), localHits.Load())
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "No such path.") || localHits.Load() != 0 {
+		t.Fatalf("status = %d, body = %q, local hits = %d", response.Code, response.Body.String(), localHits.Load())
 	}
 }
 
@@ -131,12 +133,12 @@ func TestStage5_server_10_4(t *testing.T) {
 		func(string) (string, error) { localHits.Add(1); return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "proxied") })
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"proxied") })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	interior := strings.Repeat("a", 85)
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+interior+".nar")
-	if response.Body.String() != "proxied" || localHits.Load() != 0 {
-		t.Fatalf("body = %q, local hits = %d", response.Body.String(), localHits.Load())
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "No such path.") || localHits.Load() != 0 {
+		t.Fatalf("status = %d, body = %q, local hits = %d", response.Code, response.Body.String(), localHits.Load())
 	}
 }
 
@@ -155,7 +157,7 @@ func TestStage5_server_10_6(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, errors.New("store failure") },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Code != http.StatusInternalServerError {
+	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d", response.Code)
 	}
 }
@@ -221,11 +223,12 @@ func TestStage5_server_10_10(t *testing.T) {
 	var requested atomic.Value
 	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) {
 		requested.Store(r.URL.Path)
+		w.Write([]byte{0x28, 0xb5, 0x2f, 0xfd})
 		io.WriteString(w, "compressed-body")
 	})
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+"-hello.nar.zst")
-	if response.Body.String() != "compressed-body" {
+	if response.Body.String() != string([]byte{0x28, 0xb5, 0x2f, 0xfd})+"compressed-body" {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 	if seen.Load() != nil {
@@ -386,7 +389,7 @@ func TestStage5_server_12_4(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, nil },
 	)
 	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "Internal server error.") {
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Cache unavailable.") {
 		t.Fatalf("status = %d, body = %q", response.Code, response.Body.String())
 	}
 }
@@ -458,10 +461,16 @@ func TestStage5_server_13_1(t *testing.T) {
 		func(string) (string, error) { return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "proxied") })
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			io.WriteString(w, "StorePath: /nix/store/"+stage5Hash+"-hello\nNarHash: sha256:1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf\nNarSize: 1\nURL: nar/"+stage5Hash+".nar\n")
+			return
+		}
+		io.WriteString(w, narMagic+"proxied")
+	})
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Body.String() != "proxied" {
+	if response.Body.String() != narMagic+"proxied" {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }
@@ -475,7 +484,7 @@ func TestStage5_server_13_2(t *testing.T) {
 	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, []string{peer.URL}, nil)})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != "5" {
+	if response.Code != http.StatusNotFound || response.Header().Get("Retry-After") != "" {
 		t.Fatalf("status = %d, Retry-After = %q", response.Code, response.Header().Get("Retry-After"))
 	}
 }
@@ -521,9 +530,11 @@ func TestStage5_server_13_5(t *testing.T) {
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
 	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
-	server := stage5Server(t, Options{Logger: logger, Proxier: stage5NewProxier(t, []string{peer.URL}, nil)})
+	proxier := stage5NewProxier(t, []string{peer.URL}, nil)
+	proxier.WaitTimeout = 0
+	server := stage5Server(t, Options{Logger: logger, Proxier: proxier})
 	stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if !strings.Contains(buffer.String(), "nar temporarily unavailable") {
+	if !strings.Contains(buffer.String(), "cache source unavailable") {
 		t.Fatalf("log = %q", buffer.String())
 	}
 }
@@ -553,10 +564,10 @@ func TestStage5_server_13_7(t *testing.T) {
 		func(string) (string, error) { return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "unmodified-body") })
+	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"unmodified-body") })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, []string{peer.URL}, nil)})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Body.String() != "unmodified-body" {
+	if response.Body.String() != narMagic+"unmodified-body" {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }

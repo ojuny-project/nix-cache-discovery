@@ -12,10 +12,10 @@ import (
 func TestNormalizeKeepsRelativeURL(t *testing.T) {
 	input := []byte("StorePath: /nix/store/abc\nURL: nar/abc.nar\nSig: key:sig\n")
 
-	output := string(normalize(input))
+	output, _ := normalize(input)
 
-	if !strings.Contains(output, "URL: nar/abc.nar\n") {
-		t.Fatalf("relative URL was rewritten: %q", output)
+	if !strings.Contains(string(output), "URL: nar/abc.nar\n") {
+		t.Fatalf("relative URL was not preserved: %q", output)
 	}
 }
 
@@ -23,45 +23,71 @@ func TestNormalizeKeepsRelativeURL(t *testing.T) {
 // INVENTORY: proxy.11.2
 // INVENTORY: proxy.11.7
 func TestNormalizeRewritesAbsoluteURL(t *testing.T) {
-	input := []byte("StorePath: /nix/store/abc\nURL: https://cache.nixos.org/nar/abc.nar.zst?token=1\n")
+	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: https://cache.nixos.org/nar/" + narHash + ".nar.zst?token=1\nCompression: zstd\nNarHash: sha256:" + narHash + "\n")
 
-	output := string(normalize(input))
+	output, upstream := normalize(input)
 
-	if !strings.Contains(output, "URL: nar/abc.nar.zst\n") {
+	want := "URL: nar/" + storeHash + "-" + narHash + ".nar\n"
+
+	if !strings.Contains(string(output), want) {
 		t.Fatalf("absolute URL was not rewritten: %q", output)
+	}
+
+	if !strings.Contains(string(output), "Compression: none\n") {
+		t.Fatalf("compression was not rewritten: %q", output)
+	}
+
+	if upstream.compression != "zstd" || upstream.path != "https://cache.nixos.org/nar/"+narHash+".nar.zst" {
+		t.Fatalf("unexpected upstream %+v", upstream)
 	}
 }
 
 func TestNormalizeAddsTrailingNewline(t *testing.T) {
-	if output := string(normalize([]byte("URL: nar/abc.nar"))); !strings.HasSuffix(output, "\n") {
+	output, _ := normalize([]byte("URL: nar/abc.nar"))
+
+	if !strings.HasSuffix(string(output), "\n") {
 		t.Fatalf("missing trailing newline: %q", output)
+	}
+}
+
+func TestNormalizeDropsCompressedFileFields(t *testing.T) {
+	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
+	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: nar/" + narHash + ".nar.zst\nCompression: zstd\nFileHash: sha256:abc\nFileSize: 12\nNarHash: sha256:" + narHash + "\n")
+
+	output, _ := normalize(input)
+
+	if strings.Contains(string(output), "FileHash:") || strings.Contains(string(output), "FileSize:") {
+		t.Fatalf("compressed file fields survived: %q", output)
 	}
 }
 
 func TestNormalizePrefixesTheStoreHash(t *testing.T) {
 	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
 	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
-	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: nar/" + narHash + ".nar.zst\n")
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: nar/" + narHash + ".nar.zst\nNarHash: sha256:" + narHash + "\n")
 
-	output := string(normalize(input))
+	output, _ := normalize(input)
 
-	want := "URL: nar/" + storeHash + "-" + narHash + ".nar.zst\n"
+	want := "URL: nar/" + storeHash + "-" + narHash + ".nar\n"
 
-	if !strings.Contains(output, want) {
-		t.Fatalf("the store hash prefix is missing: %q", output)
+	if !strings.Contains(string(output), want) {
+		t.Fatalf("the uncompressed URL prefix is missing: %q", output)
 	}
 }
 
 func TestNormalizeRewritesAnAbsoluteURLWithTheStoreHash(t *testing.T) {
 	storeHash := "9l0j15jg8634hkb6d4c9y95mpxl0nhrd"
 	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
-	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: https://cache.nixos.org/nar/" + storeHash + "-" + narHash + ".nar.zst?token=1\n")
+	input := []byte("StorePath: /nix/store/" + storeHash + "-jq-1.8.2-bin\nURL: https://cache.nixos.org/nar/" + storeHash + "-" + narHash + ".nar.zst?token=1\nNarHash: sha256:" + narHash + "\n")
 
-	output := string(normalize(input))
+	output, _ := normalize(input)
 
-	want := "URL: nar/" + storeHash + "-" + narHash + ".nar.zst\n"
+	want := "URL: nar/" + storeHash + "-" + narHash + ".nar\n"
 
-	if !strings.Contains(output, want) {
+	if !strings.Contains(string(output), want) {
 		t.Fatalf("the absolute URL was not normalized: %q", output)
 	}
 }

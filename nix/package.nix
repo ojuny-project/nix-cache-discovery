@@ -17,7 +17,7 @@ buildGoModule {
     "./cmd/ncd"
   ];
 
-  vendorHash = null;
+  vendorHash = "sha256-xrRiGkpDJlgEyKLD8QeQX3L/2wkykkwf4UKiHc8F0r8=";
 
   nativeBuildInputs = [ pkg-config ];
 
