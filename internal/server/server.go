@@ -143,7 +143,7 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if hashPart != "" {
+	if hashPart != "" && localNarPath(r.URL.Path) {
 		_, err := queryPathFromHashPart(hashPart)
 
 		switch {
@@ -183,6 +183,14 @@ func (server *Server) handleNar(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Error(w, "No such path.\n", http.StatusNotFound)
+}
+
+// localNarPath reports whether the request asks for the store's own
+// uncompressed NAR. The store cannot produce a compressed stream, so a request
+// with a compression suffix must reach the proxy or the fallback, which stream
+// the bytes the client's narinfo describes.
+func localNarPath(path string) bool {
+	return strings.HasSuffix(path, ".nar")
 }
 
 func validNarPath(path string) bool {

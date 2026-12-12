@@ -190,6 +190,52 @@ func TestStage5_server_10_8(t *testing.T) {
 	}
 }
 
+// A compressed nar request cannot be answered from the local store: the store
+// only produces an uncompressed stream. Serving it under a .nar.zst URL makes
+// the client fail with "input compression not recognized".
+func TestStage5_server_10_9(t *testing.T) {
+	var seen atomic.Value
+	stage5StubDumpPath(t, stage5NewStream("local", nil), nil, &seen)
+	stage5StubQuery(t,
+		func(string) (string, error) { return "/nix/store/" + stage5Hash + "-hello", nil },
+		func(string) (store.PathInfo, error) { return store.PathInfo{}, nil },
+	)
+	response := stage5Request(t, stage5Server(t, Options{}), http.MethodGet, "/nar/"+stage5Hash+"-hello.nar.zst")
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body = %q", response.Code, response.Body.String())
+	}
+	if seen.Load() != nil {
+		t.Fatal("the local store was dumped for a compressed nar request")
+	}
+}
+
+// The compressed request must reach the fallback, which streams the bytes the
+// client's narinfo describes.
+func TestStage5_server_10_10(t *testing.T) {
+	var seen atomic.Value
+	stage5StubDumpPath(t, stage5NewStream("local", nil), nil, &seen)
+	stage5StubQuery(t,
+		func(string) (string, error) { return "/nix/store/" + stage5Hash + "-hello", nil },
+		func(string) (store.PathInfo, error) { return store.PathInfo{}, nil },
+	)
+	var requested atomic.Value
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) {
+		requested.Store(r.URL.Path)
+		io.WriteString(w, "compressed-body")
+	})
+	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
+	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+"-hello.nar.zst")
+	if response.Body.String() != "compressed-body" {
+		t.Fatalf("body = %q", response.Body.String())
+	}
+	if seen.Load() != nil {
+		t.Fatal("the local store was dumped for a compressed nar request")
+	}
+	if got := requested.Load(); got != "/nar/hello.nar.zst" {
+		t.Fatalf("fallback path = %v", got)
+	}
+}
+
 // INVENTORY: server.11.2
 func TestStage5_server_11_2(t *testing.T) {
 	for _, suffix := range []string{".nar.xz", ".nar.zst", ".nar.bz2"} {
