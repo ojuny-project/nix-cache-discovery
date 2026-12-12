@@ -45,7 +45,7 @@ func TestStage5_flake_5_6(t *testing.T) {
 // INVENTORY: flake.7.1
 func TestStage5_flake_7_1(t *testing.T) {
 	flake := read(t, "flake.nix")
-	requireContains(t, flake, "checks = forEachSystem", "package = self.packages", "vm = import ./tests/two-node.nix", "default = pkgs.runCommand")
+	requireContains(t, flake, "checks = forEachSystem", "package = self.packages", "default = pkgs.runCommand")
 }
 
 // INVENTORY: flake.11.1

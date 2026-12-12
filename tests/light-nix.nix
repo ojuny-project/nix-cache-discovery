@@ -304,23 +304,6 @@ in
   # INVENTORY: flake.7.2
   flake-7-2 = mkCheck "flake.7.2" (self.checks.${system}.package.drvPath == defaultPackage.drvPath);
 
-  # INVENTORY: flake.7.9
-  flake-7-9 = mkCheck "flake.7.9" (
-    let
-      hydra = self.hydraJobs.${system} or { };
-    in
-    builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
-    &&
-      builtins.attrNames hydra == [
-        "checks"
-        "full"
-      ]
-    && hydra ? full
-    && lib.isDerivation hydra.full
-    && lib.hasInfix "self.packages.x86_64-linux" flakeText
-    && builtins.attrNames hydra.checks == builtins.attrNames self.checks.${system}
-  );
-
   # INVENTORY: flake.8.2
   flake-8-2 = mkCheck "flake.8.2" (
     lib.all (output: self.${output} ? x86_64-linux && self.${output} ? aarch64-linux) [

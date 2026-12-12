@@ -48,7 +48,7 @@ func TestExistingFlakeChecks(t *testing.T) {
 		{ // INVENTORY: flake.7.3
 			name: "vm",
 			check: func(t *testing.T) {
-				requireContains(t, flake, "checks", "vm", "two-node.nix")
+				requireContains(t, read(t, "ci/vmTests/flake.nix"), "tests/two-node.nix")
 				requireContains(t, twoNode, "testScript")
 			},
 		},
@@ -79,7 +79,7 @@ func TestExistingFlakeChecks(t *testing.T) {
 		{ // INVENTORY: flake.7.8
 			name: "default",
 			check: func(t *testing.T) {
-				requireContains(t, flake, "self.checks.", "package", "vm")
+				requireContains(t, flake, "self.checks.", "package")
 			},
 		},
 	}

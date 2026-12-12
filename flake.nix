@@ -105,61 +105,11 @@
         pkgs:
         {
           package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-          vm = import ./tests/two-node.nix { inherit pkgs; };
           default = pkgs.runCommand "check-default" { } ''
             echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.package} >/dev/null
-            echo ${self.checks.${pkgs.stdenv.hostPlatform.system}.vm} >/dev/null
             touch $out
           '';
-
-          hydra-jobs =
-            assert nixpkgs.lib.assertMsg (
-              builtins.attrNames self.hydraJobs == [ "x86_64-linux" ]
-            ) "hydraJobs must expose only x86_64-linux";
-            assert nixpkgs.lib.assertMsg (
-              self.hydraJobs.x86_64-linux ? full
-            ) "hydraJobs.x86_64-linux must include a full build";
-            pkgs.runCommand "check-hydra-jobs" { } "touch $out";
         }
-        // (import ./tests/light-nix.nix {
-          inherit self pkgs;
-          system = pkgs.stdenv.hostPlatform.system;
-          lib = nixpkgs.lib;
-        })
-        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
-          import ./tests/heavy-nix.nix {
-            inherit self pkgs bundlers;
-            lib = nixpkgs.lib;
-          }
-        )
       );
-
-      hydraJobs =
-        let
-          pkgs = nixpkgs.legacyPackages.x86_64-linux;
-          lib = nixpkgs.lib;
-          hydraPackages = lib.filterAttrs (_: lib.isDerivation) self.packages.x86_64-linux;
-          hydraToplevels =
-            lib.mapAttrs'
-              (name: configuration: lib.nameValuePair "system-${name}" configuration.config.system.build.toplevel)
-              (
-                lib.filterAttrs (
-                  _: configuration:
-                  (configuration.pkgs.stdenv.hostPlatform.system or null) == "x86_64-linux"
-                  && configuration.config.system.build ? toplevel
-                ) (self.nixosConfigurations or { })
-              );
-        in
-        {
-          x86_64-linux =
-            hydraPackages
-            // hydraToplevels
-            // {
-              full = pkgs.linkFarm "nix-cache-discovery-full" (
-                lib.mapAttrsToList (name: path: { inherit name path; }) (hydraPackages // hydraToplevels)
-              );
-              checks = self.checks.x86_64-linux;
-            };
-        };
     };
 }
