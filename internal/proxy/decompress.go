@@ -11,9 +11,14 @@ import (
 	"github.com/ulikunitz/xz"
 )
 
-// narMagic is the first token of an uncompressed NAR. Every nar NCD serves is
-// uncompressed, so this is checked before the response headers are written.
-const narMagic = "nix-archive-1"
+// narMagic is the first string in an uncompressed NAR. It is preceded by its
+// 8-byte little-endian length and followed by zero padding to the next 8-byte
+// boundary. Every nar NCD serves is uncompressed, so this is checked before
+// the response headers are written.
+const (
+	narMagic       = "nix-archive-1"
+	narMagicOffset = 8
+)
 
 // decompressor wraps an upstream stream and the optional closer of the
 // decompressor. The closer is nil for stdlib readers that have no Close.

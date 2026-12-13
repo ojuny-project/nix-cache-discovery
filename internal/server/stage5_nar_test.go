@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -14,6 +15,28 @@ import (
 )
 
 const narMagic = "nix-archive-1"
+
+// stage5NarFixture builds the start of a real uncompressed NAR: the magic
+// string with its 8-byte little-endian length and padding, then an open paren,
+// then the payload.
+func stage5NarFixture(payload string) []byte {
+	var buffer bytes.Buffer
+
+	writeNarString := func(value string) {
+		_ = binary.Write(&buffer, binary.LittleEndian, uint64(len(value)))
+		buffer.WriteString(value)
+
+		for padding := (8 - len(value)%8) % 8; padding > 0; padding-- {
+			buffer.WriteByte(0)
+		}
+	}
+
+	writeNarString(narMagic)
+	writeNarString("(")
+	buffer.WriteString(payload)
+
+	return buffer.Bytes()
+}
 
 type stage5Stream struct {
 	reader  *bytes.Reader
@@ -118,7 +141,7 @@ func TestStage5_server_10_3(t *testing.T) {
 		func(string) (string, error) { localHits.Add(1); return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"proxied") })
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { w.Write(stage5NarFixture("proxied")) })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	response := stage5Request(t, server, http.MethodGet, "/nar/short.nar")
 	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), "No such path.") || localHits.Load() != 0 {
@@ -133,7 +156,7 @@ func TestStage5_server_10_4(t *testing.T) {
 		func(string) (string, error) { localHits.Add(1); return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"proxied") })
+	fallback := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { w.Write(stage5NarFixture("proxied")) })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	interior := strings.Repeat("a", 85)
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+interior+".nar")
@@ -466,11 +489,11 @@ func TestStage5_server_13_1(t *testing.T) {
 			io.WriteString(w, "StorePath: /nix/store/"+stage5Hash+"-hello\nNarHash: sha256:1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf\nNarSize: 1\nURL: nar/"+stage5Hash+".nar\n")
 			return
 		}
-		io.WriteString(w, narMagic+"proxied")
+		w.Write(stage5NarFixture("proxied"))
 	})
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, nil, []string{fallback.URL})})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Body.String() != narMagic+"proxied" {
+	if !bytes.Equal(response.Body.Bytes(), stage5NarFixture("proxied")) {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }
@@ -564,10 +587,10 @@ func TestStage5_server_13_7(t *testing.T) {
 		func(string) (string, error) { return "", store.ErrNotFound },
 		func(string) (store.PathInfo, error) { return store.PathInfo{}, store.ErrNotFound },
 	)
-	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, narMagic+"unmodified-body") })
+	peer := stage5HTTP(t, func(w http.ResponseWriter, r *http.Request) { w.Write(stage5NarFixture("unmodified-body")) })
 	server := stage5Server(t, Options{Proxier: stage5NewProxier(t, []string{peer.URL}, nil)})
 	response := stage5Request(t, server, http.MethodGet, "/nar/"+stage5Hash+".nar")
-	if response.Body.String() != narMagic+"unmodified-body" {
+	if !bytes.Equal(response.Body.Bytes(), stage5NarFixture("unmodified-body")) {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }

@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,8 +47,8 @@ func stage5ZstdNarinfo(storeHash, narHash string, narSize int) string {
 // INVENTORY: proxy.21.1
 func TestStage5_proxy_21_1(t *testing.T) {
 	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
-	body := narMagic + "payload"
-	compressed := stage5CompressedNar(t, body)
+	body := narFixture("payload")
+	compressed := stage5CompressedNar(t, string(body))
 	fallback := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, ".narinfo"):
@@ -64,7 +65,7 @@ func TestStage5_proxy_21_1(t *testing.T) {
 	if !found || err != nil {
 		t.Fatalf("found = %v, err = %v", found, err)
 	}
-	if recorder.Body.String() != body {
+	if !bytes.Equal(recorder.Body.Bytes(), body) {
 		t.Fatalf("body = %q", recorder.Body.String())
 	}
 }
@@ -89,10 +90,69 @@ func TestStage5_proxy_21_2(t *testing.T) {
 	}
 }
 
+// A real uncompressed NAR from a fallback is served unchanged. This is the
+// regression for the check that compared the first bytes with the magic string
+// instead of reading the 8-byte length prefix.
+// INVENTORY: proxy.22.1
+func TestNarServesRealUncompressedNar(t *testing.T) {
+	body := narFixture("payload")
+	fallback := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			io.WriteString(w, stage5Narinfo(stage5Hash))
+			return
+		}
+		w.Write(body)
+	})
+	proxier := stage5New(t, nil, []string{fallback.URL}, time.Second, 0)
+	recorder := httptest.NewRecorder()
+	found, err := proxier.Nar(context.Background(), recorder, "/nar/"+stage5Hash+"-hello.nar", 0)
+	if !found || err != nil {
+		t.Fatalf("found = %v, err = %v", found, err)
+	}
+	if !bytes.Equal(recorder.Body.Bytes(), body) {
+		t.Fatalf("body = %q", recorder.Body.String())
+	}
+}
+
+// A 200 response that is not a NAR is permanent: it must be rejected at once,
+// without the wait loop re-downloading it every PollInterval.
+// INVENTORY: proxy.22.2
+func TestNarDoesNotRetryInvalidNar(t *testing.T) {
+	var bodyHits atomic.Int32
+	fallback := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".narinfo") {
+			io.WriteString(w, stage5Narinfo(stage5Hash))
+			return
+		}
+		bodyHits.Add(1)
+		io.WriteString(w, "<!doctype html>")
+	})
+	proxier := stage5New(t, nil, []string{fallback.URL}, time.Second, 0)
+	proxier.WaitTimeout = 3 * time.Second
+	proxier.PollInterval = 10 * time.Millisecond
+
+	started := time.Now()
+	found, err := proxier.Nar(context.Background(), httptest.NewRecorder(), "/nar/"+stage5Hash+"-hello.nar", 0)
+	elapsed := time.Since(started)
+
+	if found {
+		t.Fatal("a non-NAR body was accepted")
+	}
+	if !errors.Is(err, errInvalidNar) {
+		t.Fatalf("err = %v", err)
+	}
+	if bodyHits.Load() != 1 {
+		t.Fatalf("body downloads = %d", bodyHits.Load())
+	}
+	if elapsed > time.Second {
+		t.Fatalf("rejection took %s", elapsed)
+	}
+}
+
 // INVENTORY: proxy.21.3
 func TestStage5_proxy_21_3(t *testing.T) {
 	narHash := "1y1zn2h9pza8ha96l3xrvqananbqxcgw8iirgxixmmzwd8brlhrf"
-	compressed := stage5CompressedNar(t, narMagic+"payload")
+	compressed := stage5CompressedNar(t, string(narFixture("payload")))
 	var peerHits atomic.Int32
 	peer := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		peerHits.Add(1)

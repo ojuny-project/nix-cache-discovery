@@ -974,9 +974,11 @@ func TestStage5_proxy_11_6(t *testing.T) {
 func stage5NarServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 
+	nar := narFixture(body)
+
 	return stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".nar") {
-			io.WriteString(w, narMagic+body)
+			w.Write(nar)
 			return
 		}
 		io.WriteString(w, body)
@@ -990,7 +992,7 @@ func TestStage5_proxy_12_1(t *testing.T) {
 	proxier := stage5New(t, []string{first.URL, second.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != narMagic+"nar" {
+	if err != nil || !found || !bytes.Equal(recorder.Body.Bytes(), narFixture("nar")) {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1004,7 +1006,7 @@ func TestStage5_proxy_12_2(t *testing.T) {
 	proxier := stage5New(t, []string{first.URL, second.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != narMagic+"from-second" {
+	if err != nil || !found || !bytes.Equal(recorder.Body.Bytes(), narFixture("from-second")) {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1019,12 +1021,12 @@ func TestStage5_proxy_12_3(t *testing.T) {
 			io.WriteString(w, stage5Narinfo(stage5Hash)+"URL: nar/"+stage5Hash+".nar\n")
 			return
 		}
-		io.WriteString(w, narMagic+"from-fallback")
+		w.Write(narFixture("from-fallback"))
 	})
 	proxier := stage5New(t, []string{peer.URL}, []string{fallback.URL}, time.Second, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != narMagic+"from-fallback" {
+	if err != nil || !found || !bytes.Equal(recorder.Body.Bytes(), narFixture("from-fallback")) {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }
@@ -1055,11 +1057,11 @@ func TestStage5_proxy_12_5(t *testing.T) {
 
 // INVENTORY: proxy.12.6
 func TestStage5_proxy_12_6(t *testing.T) {
-	body := narMagic + "0123456789"
+	body := narFixture("0123456789")
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 		w.Header().Set("Content-Type", "application/octet-stream")
-		io.WriteString(w, body)
+		w.Write(body)
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
@@ -1078,7 +1080,7 @@ func TestStage5_proxy_12_7(t *testing.T) {
 	})
 	healthy := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		io.WriteString(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 	})
 	proxier := stage5New(t, []string{failing.URL, healthy.URL}, nil, time.Second, 0)
 	proxier.Registry.RecordSuccess(healthy.URL, 10*time.Second, 0, 0)
@@ -1138,7 +1140,7 @@ func TestStage5_proxy_13_5(t *testing.T) {
 	var path atomic.Value
 	peer := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		path.Store(r.URL.Path)
-		io.WriteString(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 	})
 	proxier := stage5New(t, []string{peer.URL}, nil, time.Second, 0)
 	proxier.narOnce(context.Background(), httptest.NewRecorder(), "/nar/"+stage5Hash+".nar", 0)
@@ -1153,7 +1155,7 @@ func stage5NarHeaders(t *testing.T) (http.Header, int, string) {
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("X-Other", "hidden")
-		io.WriteString(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
 	recorder := httptest.NewRecorder()
@@ -1197,7 +1199,7 @@ func TestStage5_proxy_14_4(t *testing.T) {
 func TestStage5_proxy_14_5(t *testing.T) {
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		flusher := w.(http.Flusher)
-		io.WriteString(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 		flusher.Flush()
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, time.Second, 0)
@@ -1294,18 +1296,18 @@ func TestStage5_proxy_16_2(t *testing.T) {
 
 // INVENTORY: proxy.16.3
 func TestStage5_proxy_16_3(t *testing.T) {
-	body := narMagic + "nar"
+	body := narFixture("nar")
 	server := stage5Server(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		io.WriteString(w, narMagic)
+		w.Write(body[:10])
 		w.(http.Flusher).Flush()
 		time.Sleep(60 * time.Millisecond)
-		io.WriteString(w, "nar")
+		w.Write(body[10:])
 	})
 	proxier := stage5New(t, []string{server.URL}, nil, 20*time.Millisecond, 0)
 	recorder := httptest.NewRecorder()
 	found, err := proxier.narOnce(context.Background(), recorder, "/nar/"+stage5Hash+".nar", 0)
-	if err != nil || !found || recorder.Body.String() != body {
+	if err != nil || !found || !bytes.Equal(recorder.Body.Bytes(), body) {
 		t.Fatalf("found = %v, err = %v, body = %q", found, err, recorder.Body.String())
 	}
 }

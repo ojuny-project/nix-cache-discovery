@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -105,7 +106,7 @@ func (proxier *Proxier) Narinfo(ctx context.Context, hashPart string, hops int) 
 	for {
 		body, found, err := proxier.narinfoOnce(ctx, hashPart, hops)
 
-		if found || err == nil || time.Now().After(deadline) {
+		if found || err == nil || !isTransient(err) || time.Now().After(deadline) {
 			return body, found, err
 		}
 
@@ -296,7 +297,7 @@ func (proxier *Proxier) Nar(ctx context.Context, w http.ResponseWriter, path str
 	for {
 		found, err := proxier.narOnce(ctx, w, path, hops)
 
-		if found || err == nil || time.Now().After(deadline) {
+		if found || err == nil || !isTransient(err) || time.Now().After(deadline) {
 			return found, err
 		}
 
@@ -322,6 +323,8 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 
 	var transientErr error
 
+	var permanentErr error
+
 	peers := proxier.Registry.Order(time.Now())
 
 	// Peers that have the path serve it uncompressed, which is what the
@@ -346,6 +349,10 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 				transientErr = err
 
 				continue
+			}
+
+			if errors.Is(err, errInvalidNar) {
+				permanentErr = err
 			}
 		}
 
@@ -376,8 +383,14 @@ func (proxier *Proxier) narOnce(ctx context.Context, w http.ResponseWriter, path
 
 			if isTransient(err) {
 				transientErr = err
+			} else if errors.Is(err, errInvalidNar) {
+				permanentErr = err
 			}
 		}
+	}
+
+	if permanentErr != nil {
+		return false, permanentErr
 	}
 
 	return false, transientErr
@@ -545,14 +558,15 @@ func (proxier *Proxier) streamNar(ctx context.Context, w http.ResponseWriter, so
 	defer decompression.Close()
 
 	buffered := bufio.NewReader(decompression.reader)
-	prefix, err := buffered.Peek(len(narMagic))
+	prefix, err := buffered.Peek(narMagicOffset + len(narMagic))
 
 	if err != nil {
-		return false, 0, latency, 0, fmt.Errorf("short nar: %w", err)
+		return false, 0, latency, 0, fmt.Errorf("%w: %v", errInvalidNar, err)
 	}
 
-	if string(prefix) != narMagic {
-		return false, 0, latency, 0, errors.New("nar does not start with the nix archive magic")
+	if binary.LittleEndian.Uint64(prefix[:narMagicOffset]) != uint64(len(narMagic)) ||
+		string(prefix[narMagicOffset:narMagicOffset+len(narMagic)]) != narMagic {
+		return false, 0, latency, 0, errInvalidNar
 	}
 
 	if nar.compression == "none" || nar.compression == "" {
@@ -711,10 +725,13 @@ func (err statusError) Error() string {
 	return fmt.Sprintf("source returned status %d", err.code)
 }
 
-var errNotFound = errors.New("not found")
+var (
+	errNotFound   = errors.New("not found")
+	errInvalidNar = errors.New("nar does not start with the nix archive magic")
+)
 
 func isTransient(err error) bool {
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, errNotFound) || errors.Is(err, errInvalidNar) {
 		return false
 	}
 

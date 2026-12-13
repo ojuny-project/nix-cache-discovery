@@ -59,7 +59,7 @@ func TestNarRequestRecordsTheSource(t *testing.T) {
 			return
 		}
 
-		fmt.Fprint(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 	}))
 	defer server.Close()
 
@@ -87,7 +87,7 @@ func TestNarRequestRecordsTheStoreHash(t *testing.T) {
 			return
 		}
 
-		fmt.Fprint(w, narMagic+"nar")
+		w.Write(narFixture("nar"))
 	}))
 	defer server.Close()
 
