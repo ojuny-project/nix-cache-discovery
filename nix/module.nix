@@ -398,8 +398,7 @@ in
     nix.settings.extra-allowed-users = [ "nix-cache-discovery" ];
     nix.settings.substituters =
       if cfg.exclusive then lib.mkForce [ localURL ] else lib.mkBefore [ localURL ];
-    nix.settings.trusted-substituters =
-      if cfg.exclusive then lib.mkForce [ localURL ] else lib.mkBefore [ localURL ];
+    nix.settings.trusted-substituters = lib.mkBefore [ localURL ];
     nix.settings.trusted-public-keys = optional (cfg.publicKey != null) cfg.publicKey;
     nix.settings.require-sigs = mkIf (cfg.signingKeyFile == null) false;
 

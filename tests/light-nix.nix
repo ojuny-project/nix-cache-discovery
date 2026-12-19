@@ -581,6 +581,13 @@ in
   # INVENTORY: module.8.3
   module-8-3 = mkCheck "module.8.3" (
     (cfg (withEnable { })).nix.settings.trusted-substituters == [ "http://127.0.0.1:5000" ]
+    && (cfg (withEnable {
+      services.nix-cache-discovery.exclusive = true;
+      nix.settings.trusted-substituters = [ "https://cache.nixos.org" ];
+    })).nix.settings.trusted-substituters == [
+      "http://127.0.0.1:5000"
+      "https://cache.nixos.org"
+    ]
   );
 
   # INVENTORY: module.8.4
