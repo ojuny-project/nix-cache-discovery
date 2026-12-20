@@ -185,7 +185,10 @@ in
 
   # INVENTORY: flake.2.6
   flake-2-6 = mkCheck "flake.2.6" (
-    binaryAvailable && binaryPackage.meta.mainProgram == "nix-cache-discovery"
+    if system == binaryInfo.system then
+      binaryAvailable && binaryPackage.meta.mainProgram == "nix-cache-discovery"
+    else
+      !binaryAvailable
   );
 
   # INVENTORY: flake.2.7
@@ -2482,8 +2485,11 @@ in
     export GOCACHE=$TMPDIR/go-cache
     export GOPATH=$TMPDIR/go
     export GOTOOLCHAIN=local
-    go list ./... > packages.txt
+    export GOPROXY=off
+    export GOSUMDB=off
+    go list -e ./... > packages.txt || true
     module=$(cut -d' ' -f2 go.mod)
+    grep -q "^$module" packages.txt
     if grep -v "^$module" packages.txt; then
       echo "docs.5.6: package outside the tested module" >&2
       exit 1
