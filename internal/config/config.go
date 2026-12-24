@@ -31,6 +31,7 @@ type Config struct {
 	DiscoveryInterval        time.Duration
 	DiscoveryTimeout         time.Duration
 	DiscoveryWorkers         int
+	ReceiveOnly              bool
 	TLSCertFile              string
 	TLSKeyFile               string
 	SecretKeyFile            string

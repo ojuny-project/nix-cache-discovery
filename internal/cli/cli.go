@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/discovery"
 	"github.com/den/nix-cache-discovery/internal/status"
 )
@@ -20,7 +23,7 @@ const DefaultAddress = "http://127.0.0.1:5000"
 
 func Run(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: ncd <status|peers|details> [-addr URL]")
+		return errors.New("usage: ncd <status|peers|details|pause|unpause> [-addr URL]")
 	}
 
 	switch args[0] {
@@ -30,6 +33,10 @@ func Run(args []string, out io.Writer) error {
 		return runPeers(args[1:], out)
 	case "details":
 		return runDetails(args[1:], out)
+	case "pause":
+		return runPause(args[1:], out)
+	case "unpause":
+		return runUnpause(args[1:], out)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -131,6 +138,7 @@ func runStatus(args []string, out io.Writer) error {
 	fmt.Fprintf(writer, "store\t%s\n", report.Self.StoreDir)
 	fmt.Fprintf(writer, "priority\t%d\n", report.Self.Priority)
 	fmt.Fprintf(writer, "trusted\t%s\n", yesNo(report.Self.Trusted))
+	fmt.Fprintf(writer, "availability\t%s\n", availabilityText(report.Self.Availability))
 	fmt.Fprintf(writer, "peers\t%d\n", len(report.Peers))
 	fmt.Fprintf(writer, "latency\t%s\n", time.Since(started).Round(time.Millisecond))
 
@@ -156,7 +164,7 @@ func runPeers(args []string, out io.Writer) error {
 	}
 
 	writer := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(writer, "HOSTNAME\tADDRESS\tURL\tLAST SEEN\tMISSES\tSCORE\tLATENCY")
+	fmt.Fprintln(writer, "HOSTNAME\tADDRESS\tURL\tAVAILABILITY\tLAST SEEN\tMISSES\tSCORE\tLATENCY")
 
 	for _, peer := range report.Peers {
 		hostname := peer.Hostname
@@ -167,10 +175,11 @@ func runPeers(args []string, out io.Writer) error {
 
 		fmt.Fprintf(
 			writer,
-			"%s\t%s\t%s\t%s\t%d\t%.2f\t%s\n",
+			"%s\t%s\t%s\t%s\t%s\t%d\t%.2f\t%s\n",
 			hostname,
 			peer.Address,
 			peer.URL,
+			availabilityText(peer.Availability),
 			age(peer.LastSeen),
 			peer.Misses,
 			peer.Score,
@@ -222,6 +231,7 @@ func runDetails(args []string, out io.Writer) error {
 		fmt.Fprintf(writer, "store\t%s\n", report.Self.StoreDir)
 		fmt.Fprintf(writer, "priority\t%d\n", report.Self.Priority)
 		fmt.Fprintf(writer, "trusted\t%s\n", yesNo(report.Self.Trusted))
+		fmt.Fprintf(writer, "availability\t%s\n", availabilityText(report.Self.Availability))
 		fmt.Fprintf(writer, "latency\t%s\n", time.Since(started).Round(time.Millisecond))
 
 		return writer.Flush()
@@ -231,6 +241,7 @@ func runDetails(args []string, out io.Writer) error {
 	fmt.Fprintf(writer, "url\t%s\n", peer.URL)
 	fmt.Fprintf(writer, "address\t%s\n", peer.Address)
 	fmt.Fprintf(writer, "id\t%s\n", peer.ID)
+	fmt.Fprintf(writer, "availability\t%s\n", availabilityText(peer.Availability))
 	fmt.Fprintf(writer, "last seen\t%s\n", age(peer.LastSeen))
 	fmt.Fprintf(writer, "misses\t%d\n", peer.Misses)
 	fmt.Fprintf(writer, "score\t%.2f\n", peer.Score)
@@ -264,6 +275,94 @@ func yesNo(value bool) string {
 	}
 
 	return "no"
+}
+
+func availabilityText(value string) string {
+	return string(availability.Parse(value))
+}
+
+func runPause(args []string, out io.Writer) error {
+	address, positional, err := parseArgs("pause", args)
+
+	if err != nil {
+		return err
+	}
+
+	if len(positional) > 1 {
+		return errors.New("usage: ncd pause [minutes]")
+	}
+
+	minutes := 0
+
+	if len(positional) == 1 {
+		minutes, err = strconv.Atoi(positional[0])
+
+		if err != nil || minutes < 0 {
+			return errors.New("usage: ncd pause [minutes]")
+		}
+	}
+
+	return runAvailability(address, "pause", minutes, out)
+}
+
+func runUnpause(args []string, out io.Writer) error {
+	address, positional, err := parseArgs("unpause", args)
+
+	if err != nil {
+		return err
+	}
+
+	if len(positional) != 0 {
+		return errors.New("usage: ncd unpause")
+	}
+
+	return runAvailability(address, "unpause", 0, out)
+}
+
+func runAvailability(address, action string, minutes int, out io.Writer) error {
+	value, err := sendAvailability(address, action, minutes)
+
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "availability\t%s\n", value)
+
+	return nil
+}
+
+func sendAvailability(address, action string, minutes int) (string, error) {
+	body, err := json.Marshal(struct {
+		Action  string `json:"action"`
+		Minutes int    `json:"minutes"`
+	}{Action: action, Minutes: minutes})
+
+	if err != nil {
+		return "", err
+	}
+
+	target := strings.TrimRight(address, "/") + availability.ControlPath
+	response, err := http.Post(target, "application/json", bytes.NewReader(body))
+
+	if err != nil {
+		return "", fmt.Errorf("cannot reach the daemon at %s: %w", strings.TrimRight(address, "/"), err)
+	}
+
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("daemon returned %s", response.Status)
+	}
+
+	var result struct {
+		Availability string `json:"availability"`
+	}
+
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("cannot read daemon response: %w", err)
+	}
+
+	return availabilityText(result.Availability), nil
 }
 
 type endpoint struct {

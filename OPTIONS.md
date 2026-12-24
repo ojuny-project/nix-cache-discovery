@@ -500,6 +500,29 @@ null
 
 
 
+## services\.nix-cache-discovery\.receive-only
+
+
+
+Advertise availability no-cache so other devices do not use this host
+as a cache\, while this host still uses peers and fallback substituters\.
+\{command\}`ncd unpause` can activate serving until reboot\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
 ## services\.nix-cache-discovery\.signingKeyFile
 
 

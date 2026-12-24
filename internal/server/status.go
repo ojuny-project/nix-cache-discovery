@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/status"
 )
 
@@ -24,12 +25,13 @@ func (server *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	report := status.Report{
 		Self: status.Self{
-			ID:       server.options.InstanceID,
-			Hostname: server.hostname(),
-			Port:     server.options.Port,
-			StoreDir: server.options.StoreDir,
-			Priority: server.options.Priority,
-			Trusted:  trusted,
+			ID:           server.options.InstanceID,
+			Hostname:     server.hostname(),
+			Port:         server.options.Port,
+			StoreDir:     server.options.StoreDir,
+			Priority:     server.options.Priority,
+			Trusted:      trusted,
+			Availability: string(server.currentAvailability()),
 		},
 		Peers: make([]status.Peer, 0),
 	}
@@ -41,6 +43,7 @@ func (server *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 				URL:           peer.URL,
 				Address:       peer.Addr.String(),
 				Hostname:      peer.Hostname,
+				Availability:  string(availability.Parse(string(peer.Availability))),
 				LastSeen:      peer.LastSeen,
 				Misses:        peer.Misses,
 				Score:         peer.Score,

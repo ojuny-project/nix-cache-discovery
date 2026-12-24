@@ -250,7 +250,7 @@ func TestStage5_server_2_7(t *testing.T) {
 func TestStage5_server_3_1(t *testing.T) {
 	response := stage5Request(t, stage5Server(t, Options{InstanceID: "id-7", Port: 5000}), http.MethodGet, "/.nix-cache-discovery/v1/info")
 	lines := strings.Split(strings.TrimSuffix(response.Body.String(), "\n"), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], "id=") || !strings.HasPrefix(lines[1], "version=") || !strings.HasPrefix(lines[2], "port=") || !strings.HasPrefix(lines[3], "hostname=") {
+	if len(lines) != 5 || !strings.HasPrefix(lines[0], "id=") || !strings.HasPrefix(lines[1], "version=") || !strings.HasPrefix(lines[2], "port=") || !strings.HasPrefix(lines[3], "hostname=") || !strings.HasPrefix(lines[4], "availability=") {
 		t.Fatalf("body = %q", response.Body.String())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/discovery"
 	"github.com/den/nix-cache-discovery/internal/proxy"
 	"github.com/den/nix-cache-discovery/internal/registry"
@@ -17,16 +18,17 @@ import (
 )
 
 type Options struct {
-	StoreDir   string
-	Priority   int
-	Port       int
-	InstanceID string
-	Allowlist  []netip.Prefix
-	SecretKey  string
-	Peers      *registry.Registry
-	Proxier    *proxy.Proxier
-	Trusted    func() bool
-	Logger     *slog.Logger
+	StoreDir     string
+	Priority     int
+	Port         int
+	InstanceID   string
+	Allowlist    []netip.Prefix
+	SecretKey    string
+	Peers        *registry.Registry
+	Proxier      *proxy.Proxier
+	Trusted      func() bool
+	Availability *availability.Controller
+	Logger       *slog.Logger
 }
 
 type narStream interface {
@@ -62,6 +64,8 @@ func (server *Server) route(w http.ResponseWriter, r *http.Request) {
 		server.handleDiscoveryInfo(w)
 	case path == status.Path:
 		server.handleStatus(w, r)
+	case path == availability.ControlPath:
+		server.handleAvailability(w, r)
 	case path == sourcesPath:
 		server.handleSources(w, r)
 	case strings.HasSuffix(path, ".narinfo"):
@@ -84,6 +88,7 @@ func (server *Server) handleDiscoveryInfo(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprintf(w, "id=%s\nversion=%s\nport=%d\n", server.options.InstanceID, discovery.Version, server.options.Port)
 	fmt.Fprintf(w, "hostname=%s\n", server.hostname())
+	fmt.Fprintf(w, "availability=%s\n", server.currentAvailability())
 }
 
 func (server *Server) handleNarinfo(w http.ResponseWriter, r *http.Request) {

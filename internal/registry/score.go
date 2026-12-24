@@ -121,6 +121,10 @@ func (registry *Registry) Candidates(now time.Time) []Peer {
 	candidates := make([]Peer, 0, len(snapshot))
 
 	for _, peer := range snapshot {
+		if !peer.Availability.Usable() {
+			continue
+		}
+
 		if peer.CooldownUntil.After(now) {
 			continue
 		}

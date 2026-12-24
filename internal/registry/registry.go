@@ -5,17 +5,20 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/den/nix-cache-discovery/internal/availability"
 )
 
 const maxMisses = 5
 
 type Peer struct {
-	ID       string
-	URL      string
-	Addr     netip.Addr
-	Hostname string
-	LastSeen time.Time
-	Misses   int
+	ID           string
+	URL          string
+	Addr         netip.Addr
+	Hostname     string
+	Availability availability.State
+	LastSeen     time.Time
+	Misses       int
 
 	// Health and scheduling state. Discovery refreshes the identity fields but
 	// leaves these untouched.
@@ -52,6 +55,8 @@ func (registry *Registry) BeginScan() {
 func (registry *Registry) Mark(peer Peer) bool {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
+
+	peer.Availability = availability.Parse(string(peer.Availability))
 
 	existing, existed := registry.peers[peer.URL]
 

@@ -8,12 +8,13 @@ const (
 )
 
 type Self struct {
-	ID       string `json:"id"`
-	Hostname string `json:"hostname"`
-	Port     int    `json:"port"`
-	StoreDir string `json:"store_dir"`
-	Priority int    `json:"priority"`
-	Trusted  bool   `json:"trusted"`
+	ID           string `json:"id"`
+	Hostname     string `json:"hostname"`
+	Port         int    `json:"port"`
+	StoreDir     string `json:"store_dir"`
+	Priority     int    `json:"priority"`
+	Trusted      bool   `json:"trusted"`
+	Availability string `json:"availability"`
 }
 
 type Peer struct {
@@ -21,6 +22,7 @@ type Peer struct {
 	URL           string    `json:"url"`
 	Address       string    `json:"address"`
 	Hostname      string    `json:"hostname"`
+	Availability  string    `json:"availability"`
 	LastSeen      time.Time `json:"last_seen"`
 	Misses        int       `json:"misses"`
 	Score         float64   `json:"score"`

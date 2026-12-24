@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/discovery"
 	"github.com/den/nix-cache-discovery/internal/status"
 )
@@ -144,5 +145,68 @@ func TestRunDetailsSelectsSelf(t *testing.T) {
 
 	if !strings.Contains(out.String(), "self") || !strings.Contains(out.String(), "self-1") {
 		t.Fatalf("details output lacks the local endpoint:\n%s", out.String())
+	}
+}
+
+func TestRunPauseAndUnpause(t *testing.T) {
+	var (
+		actions []string
+		minutes []int
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != availability.ControlPath {
+			http.NotFound(w, r)
+			return
+		}
+
+		var request struct {
+			Action  string `json:"action"`
+			Minutes int    `json:"minutes"`
+		}
+
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+
+		actions = append(actions, request.Action)
+		minutes = append(minutes, request.Minutes)
+
+		state := availability.NoCache
+
+		if request.Action == "unpause" {
+			state = availability.Ready
+		}
+
+		json.NewEncoder(w).Encode(map[string]string{"availability": string(state)})
+	}))
+	defer server.Close()
+
+	var out strings.Builder
+
+	if err := Run([]string{"pause", "-addr", server.URL, "15"}, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(out.String(), "no-cache") {
+		t.Fatalf("pause output = %q", out.String())
+	}
+
+	out.Reset()
+
+	if err := Run([]string{"unpause", "-addr", server.URL}, &out); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(out.String(), "ready") {
+		t.Fatalf("unpause output = %q", out.String())
+	}
+
+	if len(actions) != 2 || actions[0] != "pause" || actions[1] != "unpause" || minutes[0] != 15 || minutes[1] != 0 {
+		t.Fatalf("actions = %v, minutes = %v", actions, minutes)
+	}
+
+	if err := Run([]string{"pause", "-addr", server.URL, "-1"}, &out); err == nil {
+		t.Fatal("expected negative minutes to fail")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/registry"
 )
 
@@ -246,11 +247,12 @@ func (prober *Prober) probeOnce(ctx context.Context, address netip.Addr) (*regis
 	}
 
 	return &registry.Peer{
-		ID:       id,
-		URL:      base,
-		Addr:     address,
-		Hostname: fields["hostname"],
-		LastSeen: time.Now(),
+		ID:           id,
+		URL:          base,
+		Addr:         address,
+		Hostname:     fields["hostname"],
+		Availability: availability.Parse(fields["availability"]),
+		LastSeen:     time.Now(),
 	}, nil
 }
 

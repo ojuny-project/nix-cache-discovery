@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/den/nix-cache-discovery/internal/availability"
 	"github.com/den/nix-cache-discovery/internal/config"
 	"github.com/den/nix-cache-discovery/internal/discovery"
 	"github.com/den/nix-cache-discovery/internal/proxy"
@@ -62,6 +63,7 @@ func run() error {
 	flag.DurationVar(&cfg.DiscoveryTimeout, "discovery-timeout", 1500*time.Millisecond, "timeout for each peer probe")
 	flag.IntVar(&cfg.DiscoveryWorkers, "discovery-workers", 256, "concurrent discovery probes")
 	flag.BoolVar(&cfg.DiscoveryAuto, "discovery-auto", false, "use the connected network's subnets for discovery and serving")
+	flag.BoolVar(&cfg.ReceiveOnly, "receive-only", false, "advertise no-cache and only use other devices as a cache")
 	flag.StringVar(&cfg.TLSCertFile, "tls-cert", "", "TLS certificate file")
 	flag.StringVar(&cfg.TLSKeyFile, "tls-key", "", "TLS key file")
 	flag.StringVar(&cfg.SecretKeyFile, "secret-key-file", os.Getenv("NIX_SECRET_KEY_FILE"), "binary cache signing key file")
@@ -171,22 +173,27 @@ func run() error {
 	prober.Gate = monitor.Trusted
 	proxier := proxy.New(peers, storeDir, cfg.SecretKey, cfg.InstanceID, cfg.Fallbacks, cfg.TrustedKeys, cfg.VerifyFallbackSignatures, cfg.ProxyTimeout, cfg.ProxyRetries, scheme, logger)
 	proxier.WaitTimeout = cfg.ProxyWait
+	availabilityController := availability.NewController(cfg.ReceiveOnly)
+	sampler := availability.NewSampler(storeDir)
 
 	handler := server.New(server.Options{
-		StoreDir:   storeDir,
-		Priority:   cfg.Priority,
-		Port:       cfg.Port,
-		InstanceID: cfg.InstanceID,
-		Allowlist:  cfg.AllowedClients,
-		SecretKey:  cfg.SecretKey,
-		Peers:      peers,
-		Proxier:    proxier,
-		Trusted:    monitor.Trusted,
-		Logger:     logger,
+		StoreDir:     storeDir,
+		Priority:     cfg.Priority,
+		Port:         cfg.Port,
+		InstanceID:   cfg.InstanceID,
+		Allowlist:    cfg.AllowedClients,
+		SecretKey:    cfg.SecretKey,
+		Peers:        peers,
+		Proxier:      proxier,
+		Trusted:      monitor.Trusted,
+		Availability: availabilityController,
+		Logger:       logger,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go availability.RunSampler(ctx, sampler, availabilityController, availability.SampleInterval)
 
 	onTrustChange := func(trusted bool) {
 		if !trusted {

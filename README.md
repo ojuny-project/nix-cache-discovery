@@ -70,7 +70,11 @@ When every source is exhausted the daemon answers `404`, so Nix treats the path 
 
 the daemon will disable nix's internal signature enforcement by default, allowing the daemon to handle trust. signature enforcement can be re-enabled with require-sigs = true; which will then require each peer to sign its cache with a trusted key. this needs explicit setup per peer, but is significantly more secure and recommended for professional or business use (alongside using an internal nix-cache-ng server as your primary fallback substituter)
 
-the trustedNetworks key allows you to set specific public IPs on which nix-cache-discovery will activate its discovery functionality, if your device is on a different network with this configuration option set, it will not contact any other device on the network or run scans. 
+the trustedNetworks key allows you to set specific public IPs on which nix-cache-discovery will activate its discovery functionality, if your device is on a different network with this configuration option set, it will not contact any other device on the network or run scans.
+
+Each host advertises `availability` in `/.nix-cache-discovery/v1/info` as `ready`, `busy` or `no-cache`. Peers that report `busy` or `no-cache` are not used as cache sources; a missing field is treated as `ready`. The daemon samples CPU usage and IO utilization on the block device holding the store directory and switches normally between `ready` and `busy`.
+
+`services.nix-cache-discovery.receive-only = true` advertises `no-cache` so other devices do not use this host as a cache, while it still uses peers and fallback substituters. `ncd pause [minutes]` advertises `no-cache` until the timer expires or `ncd unpause` runs; without minutes it stays paused. `ncd unpause` activates the cache even when receive-only is enabled, for the current boot. Runtime pause and unpause state clears on reboot; the module option is the persistent default.
 
 
 ## CLI
@@ -84,29 +88,38 @@ id       6f1c0f8a3d4b2e19
 hostname x570
 port     5000
 store    /nix/store
-priority 30
-trusted  yes
-peers    2
-latency  1ms
+priority    30
+trusted     yes
+availability ready
+peers       2
+latency     1ms
 
 $ ncd peers
-HOSTNAME  ADDRESS       URL                       LAST SEEN  MISSES
-t14       192.168.1.7   http://192.168.1.7:5000   12s ago    0
+HOSTNAME  ADDRESS       URL                       AVAILABILITY  LAST SEEN  MISSES
+t14       192.168.1.7   http://192.168.1.7:5000   ready         12s ago    0
 
 $ ncd details t14
-peer      t14
-url       http://192.168.1.7:5000
-address   192.168.1.7
-id        8b0d1c2f4a6e9013
-last seen 12s ago
-misses    0
-hostname  t14
-port      5000
-version   1
-store     /nix/store
-priority  30
-latency   4ms
+peer         t14
+url          http://192.168.1.7:5000
+address      192.168.1.7
+id           8b0d1c2f4a6e9013
+availability ready
+last seen    12s ago
+misses       0
+hostname     t14
+port         5000
+version      1
+store        /nix/store
+priority     30
+latency      4ms
+
+$ ncd pause 30
+availability no-cache
+$ ncd unpause
+availability ready
 ```
+
+`ncd pause` without minutes pauses until `ncd unpause` runs. `ncd unpause` also activates a host configured with `receive-only` until reboot.
 
 `ncd details` describes the local daemon when no peer is named. The peer argument
 matches a discovered peer's hostname or IP address. Each subcommand accepts

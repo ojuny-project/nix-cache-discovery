@@ -172,6 +172,16 @@ in
       description = "Binary cache priority advertised in nix-cache-info.";
     };
 
+    receive-only = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Advertise availability no-cache so other devices do not use this host
+        as a cache, while this host still uses peers and fallback substituters.
+        {command}`ncd unpause` can activate serving until reboot.
+      '';
+    };
+
     fallbackSubstituters = mkOption {
       type = types.listOf types.str;
       default = [ "https://cache.nixos.org" ];
@@ -443,6 +453,7 @@ in
             "--proxy-wait"
             "${toString cfg.proxy.wait}s"
           ]
+          ++ optionals cfg.receive-only [ "--receive-only" ]
           ++ optionals cfg.discovery.auto [ "--discovery-auto" ]
           ++ optionals (cfg.fallbackSubstituters != [ ]) [
             "--fallback-substituter"
